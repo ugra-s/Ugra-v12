@@ -1,0 +1,23 @@
+package com.gif2sticker.app;
+import android.content.Context;
+import android.graphics.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+final class StudioCodec {
+ static String num(double x){return String.format(Locale.US,"%.4f",x);}
+ static void caption(File f,String text)throws IOException{Bitmap b=Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888);try{Canvas c=new Canvas(b);Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));p.setTextSize(38);while(p.measureText(text)>480&&p.getTextSize()>12)p.setTextSize(p.getTextSize()-1);p.setTextAlign(Paint.Align.CENTER);p.setColor(Color.BLACK);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(5);c.drawText(text,256,478,p);p.setStyle(Paint.Style.FILL);p.setColor(Color.WHITE);c.drawText(text,256,478,p);try(OutputStream out=new FileOutputStream(f)){if(!b.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException("Caption creation failed");}}finally{b.recycle();}}
+ static void render(Context c,File source,File dest,double start,double length,double speed,int crop,int canvas,String text,boolean reverse)throws Exception{
+  File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libgifffmpeg.so"), overlay=new File(c.getCacheDir(),"studio-caption.png"), log=new File(c.getCacheDir(),"studio.log");
+  ArrayList<String> cmd=new ArrayList<>(Arrays.asList(bin.getAbsolutePath(),"-hide_banner","-nostdin","-loglevel","error","-y","-filter_complex_threads","1","-protocol_whitelist","file,pipe","-i",source.getAbsolutePath()));
+  boolean hasText=!text.trim().isEmpty();if(hasText){caption(overlay,text);Collections.addAll(cmd,"-i",overlay.getAbsolutePath());}
+  String cropFilter=crop==1?",crop=min(iw\\,ih):min(iw\\,ih)":crop==2?",crop=trunc(iw/2.4)*2:trunc(ih/2.4)*2":"";
+  String bg=canvas==0?"black@0":canvas==1?"black":"white";
+  String graph="[0:v]trim=start="+num(start)+":duration="+num(length)+",setpts=PTS-STARTPTS,fps=12,scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2"+cropFilter+",scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color="+bg+(reverse?",reverse":"")+",setpts=(PTS-STARTPTS)/"+num(speed)+",fps=10[base];";
+  graph+=hasText?"[base][1:v]overlay=0:0:format=rgb:repeatlast=1[edited];":"[base]null[edited];";
+  graph+="[edited]split[a][b];[a]palettegen=reserve_transparent=1[p];[b][p]paletteuse=alpha_threshold=128[out]";
+  Collections.addAll(cmd,"-filter_complex",graph,"-map","[out]","-an","-t","9.8","-loop","0",dest.getAbsolutePath());dest.delete();
+  Process proc=new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(log).start();try{if(!proc.waitFor(180,TimeUnit.SECONDS)){proc.destroyForcibly();throw new IOException("Studio conversion timed out");}if(proc.exitValue()!=0||!dest.isFile()||dest.length()<32){String msg;try(InputStream in=new FileInputStream(log)){byte[] bytes=new byte[2048];int n=in.read(bytes);msg=new String(bytes,0,Math.max(0,n),java.nio.charset.StandardCharsets.UTF_8);}throw new IOException("Studio conversion failed: "+msg);}}finally{if(proc.isAlive())proc.destroyForcibly();overlay.delete();}
+ }
+ static void webp(Context c,File in,File out,int quality)throws Exception{int[] levels=quality==0?new int[]{75,55,35,20,10}:quality==1?new int[]{55,35,20,10}:new int[]{30,20,10};for(int q:levels){Codec.exec(c,in,out,"-t","9.8","-vf","fps=10,format=yuva420p","-c:v","libwebp_anim","-quality",String.valueOf(q),"-compression_level","4","-loop","0");if(out.length()<=500000&&Codec.animated(out))return;}out.delete();throw new IOException("Sticker exceeds 500 KB or has fewer than two frames. Shorten the clip.");}
+}
