@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<uses-permission android:name="android.permission.INTERNET"/>
+<queries><package android:name="com.whatsapp"/><package android:name="com.whatsapp.w4b"/></queries>
+<application android:label="GIF2Sticker V12 Preview" android:theme="@android:style/Theme.Material.NoActionBar" android:extractNativeLibs="true" android:allowBackup="false" android:usesCleartextTraffic="false">
+<activity android:name="com.gif2sticker.app.MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter><intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter></activity>
+<provider android:name="com.gif2sticker.app.StickerProvider" android:authorities="com.ugra.gifstudio12.stickers" android:exported="true" android:readPermission="com.whatsapp.sticker.READ"/>
+</application></manifest>
