@@ -1,0 +1,67 @@
+name: Build V12 preview
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Ensure Android 36 SDK
+        run: |
+          if [ ! -d "$ANDROID_HOME/platforms/android-36" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36'
+          fi
+      - name: Build arm64 FFmpeg from official source
+        shell: bash
+        run: |
+          set -euxo pipefail
+          ROOT="$PWD"
+          NDK="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ ! -d "$NDK/toolchains/llvm/prebuilt/linux-x86_64" ]; then
+            NDK="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          fi
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          test -x "$TC/bin/aarch64-linux-android29-clang"
+          WORK="$RUNNER_TEMP/gif2sticker-native"
+          mkdir -p "$WORK" "$ROOT/app/src/main/jniLibs/arm64-v8a" "$ROOT/app/src/main/assets/licenses"
+          cd "$WORK"
+          curl --fail --location --retry 3 https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0.tar.gz -o webp.tar.gz
+          curl --fail --location --retry 3 https://ffmpeg.org/releases/ffmpeg-7.1.2.tar.xz -o ffmpeg.tar.xz
+          tar xf webp.tar.gz
+          tar xf ffmpeg.tar.xz
+          cmake -S libwebp-1.5.0 -B webp-build -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$WORK/prefix" -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF
+          cmake --build webp-build --parallel 4
+          cmake --install webp-build
+          export PKG_CONFIG_LIBDIR="$WORK/prefix/lib/pkgconfig"
+          export PKG_CONFIG_PATH="$PKG_CONFIG_LIBDIR"
+          # Use explicit target-only metadata for the static Android libraries.
+          unset PKG_CONFIG_SYSROOT_DIR
+          printf '%s\n' "prefix=$WORK/prefix" 'libdir=${prefix}/lib' 'includedir=${prefix}/include' 'Name: libwebp' 'Description: Android WebP encoder' 'Version: 1.5.0' 'Libs: -L${libdir} -lwebp -lsharpyuv -lcpufeatures-webp -lm' 'Cflags: -I${includedir}' > "$PKG_CONFIG_LIBDIR/libwebp.pc"
+          printf '%s\n' "prefix=$WORK/prefix" 'libdir=${prefix}/lib' 'includedir=${prefix}/include' 'Name: libwebpmux' 'Description: Android WebP animation mux' 'Version: 1.5.0' 'Requires: libwebp' 'Libs: -L${libdir} -lwebpmux' 'Cflags: -I${includedir}' > "$PKG_CONFIG_LIBDIR/libwebpmux.pc"
+          pkg-config --modversion libwebp libwebpmux
+          pkg-config --static --cflags --libs libwebpmux
+          cd ffmpeg-7.1.2
+          trap 'if [ -f ffbuild/config.log ]; then tail -n 180 ffbuild/config.log; fi' ERR
+          ./configure --prefix="$WORK/ffmpeg-install" --target-os=android --arch=aarch64 --cpu=armv8-a --enable-cross-compile --cc="$TC/bin/aarch64-linux-android29-clang" --cxx="$TC/bin/aarch64-linux-android29-clang++" --ar="$TC/bin/llvm-ar" --ranlib="$TC/bin/llvm-ranlib" --nm="$TC/bin/llvm-nm" --strip="$TC/bin/llvm-strip" --sysroot="$TC/sysroot" --pkg-config=pkg-config --pkg-config-flags=--static --extra-cflags="-I$WORK/prefix/include -fPIE" --extra-ldflags="-L$WORK/prefix/lib -pie -Wl,-z,max-page-size=16384" --disable-autodetect --disable-network --disable-doc --disable-debug --disable-ffplay --disable-ffprobe --disable-avdevice --disable-shared --enable-static --enable-pic --enable-libwebp --enable-zlib --enable-encoder=png
+          grep -q "^#define CONFIG_LIBWEBP_ANIM_ENCODER 1" config_components.h
+          grep -q "^#define CONFIG_PNG_ENCODER 1" config_components.h
+          make -j4 ffmpeg
+          cp ffmpeg "$ROOT/app/src/main/jniLibs/arm64-v8a/libgifffmpeg.so"
+          "$TC/bin/llvm-readelf" -h -l "$ROOT/app/src/main/jniLibs/arm64-v8a/libgifffmpeg.so"
+          cp COPYING.LGPLv2.1 "$ROOT/app/src/main/assets/licenses/FFmpeg-LGPL.txt"
+          cp "$WORK/libwebp-1.5.0/COPYING" "$ROOT/app/src/main/assets/licenses/libwebp.txt"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Compile APK
+        run: gradle :app:assembleDebug --stacktrace
+      - name: Verify native binary packaged
+        run: unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libgifffmpeg.so'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GIF2Sticker-V12-Preview-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
