@@ -12,6 +12,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -85,6 +90,9 @@ class Frontend {
         val busy = a.busy
         val status = a.message
         var pendingBatch by remember { mutableStateOf(false) }
+        var previewIndex by remember { mutableStateOf<Int?>(null) }
+        var copiedLink by remember { mutableStateOf<String?>(null) }
+        var dismissedClip by remember { mutableStateOf("") }
         var transferActive by remember { mutableStateOf(false) }
         var batchResult by remember { mutableStateOf<String?>(null) }
         val transfer = remember { Animatable(0f) }
@@ -98,9 +106,9 @@ class Frontend {
         var lastFiles by remember { mutableStateOf<List<File>>(emptyList()) }
         var lastCurrent by remember { mutableStateOf<File?>(null) }
         var lastOriginal by remember { mutableStateOf(false) }
-        val files = remember(rev,pendingBatch) { if(busy) { if(pendingBatch) lastFiles else emptyList() } else (0 until a.mediaItems.size).map { a.mediaFile(it,"_thumb.gif") } }
-        val current = remember(rev,pendingBatch) { if(busy) { if(pendingBatch) lastCurrent else null } else a.animation.takeIf { it.isFile } }
-        val original = remember(rev,pendingBatch) { if(busy) pendingBatch&&lastOriginal else a.current.isFile }
+        val files = remember(rev,pendingBatch) { if(busy) { if(pendingBatch||status.startsWith("Loading animation")||status.startsWith("Saving")) lastFiles else emptyList() } else (0 until a.mediaItems.size).map { a.mediaFile(it,"_thumb.gif") } }
+        val current = remember(rev,pendingBatch) { if(busy) { if(pendingBatch||status.startsWith("Loading animation")||status.startsWith("Saving")) lastCurrent else null } else a.animation.takeIf { it.isFile } }
+        val original = remember(rev,pendingBatch) { if(busy) (pendingBatch||status.startsWith("Loading animation")||status.startsWith("Saving"))&&lastOriginal else a.current.isFile }
         SideEffect { if(!busy){lastFiles=files;lastCurrent=current;lastOriginal=original} }
         val packs = remember(rev) { if(busy) emptyList() else StickerProvider.packs(a).toList() }
         val prefs = remember { a.getSharedPreferences("glass", Context.MODE_PRIVATE) }
@@ -151,13 +159,30 @@ class Frontend {
         androidx.activity.compose.BackHandler(enabled=tab==3||transferActive){
             if(!transferActive){if(settingsPage!=0)settingsPage=0 else tab=previousMainTab}
         }
-        val lower=if(mode=="AMOLED")base else sampled?.let{lerp(base,it,if(dark).09f else .06f)}?:base
+        val lower=if(tab==0||mode=="AMOLED")base else sampled?.let{lerp(base,it,if(dark).09f else .06f)}?:base
         val accent = if(dark) Color(0xffb59aff) else Color(0xff6841c6)
         val surface = if(dark) Color(0xff18181c) else Color.White
         val backdrop = rememberLayerBackdrop()
-        val actionShape=RoundedCornerShape(24.dp)
-        val actionGlass=Modifier.background(surface,actionShape)
         val view = LocalView.current
+        val focusManager = LocalFocusManager.current
+        fun readClip():String = runCatching {
+            val c=a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            c.primaryClip?.getItemAt(0)?.coerceToText(a)?.toString()?.trim().orEmpty()
+        }.getOrDefault("")
+        val checkClip by rememberUpdatedState<()->Unit>({
+            if(tab==0 && !busy && !transferActive && link.isBlank()) {
+                val value=readClip()
+                if(validPostLink(value) && value!=dismissedClip) copiedLink=value
+            }
+        })
+        DisposableEffect(view){
+            val listener=android.view.ViewTreeObserver.OnWindowFocusChangeListener { focused -> if(focused) checkClip() }
+            val observer=view.viewTreeObserver
+            observer.addOnWindowFocusChangeListener(listener)
+            val initialCheck=Runnable { if(view.hasWindowFocus())checkClip() }
+            view.post(initialCheck)
+            onDispose { view.removeCallbacks(initialCheck);if(observer.isAlive)observer.removeOnWindowFocusChangeListener(listener) }
+        }
         val lastTick = remember { longArrayOf(0L) }
         fun pulse(kind:Int=0, force:Boolean=false) {
             if(!haptic && !force)return
@@ -171,6 +196,7 @@ class Frontend {
             }
             view.performHapticFeedback(effect)
         }
+        val importScroll=rememberScrollState()
         var wasBusy by remember { mutableStateOf(busy) }
         LaunchedEffect(busy,status) {
             val finished=wasBusy&&!busy
@@ -178,9 +204,11 @@ class Frontend {
             if(finished){
                 if(pendingBatch){
                     pendingBatch=false
-                    val created=Regex("^(\\d+) stickers created").find(status)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    val created=if(status == "Sticker saved to pack") 1 else Regex("^(\\d+) stickers created").find(status)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                     if(created>0 && tab==0){
                         batchResult=status
+                        // Bring the action pill into view after individual preview actions.
+                        if(!sourceVisible||sourceCenter.y>=libraryCenter.y-20f||sourceCenter.y<rootOrigin.y) importScroll.animateScrollTo(importScroll.maxValue)
                         // Let the completed layout publish fresh button coordinates.
                         withFrameNanos { }
                         withFrameNanos { }
@@ -202,8 +230,8 @@ class Frontend {
         fun select(i:Int) { if(!transferActive&&tab!=i){if(i==3)previousMainTab=tab else previousMainTab=i;tab=i;settingsPage=0;pulse()} }
         var dragging by remember { mutableStateOf(false) }
         val navPress=remember { MutableInteractionSource() }
-        val pressed by navPress.collectIsPressedAsState()
-        val stretch by animateFloatAsState(if(dragging||pressed)1.10f else 1f,spring(dampingRatio=.48f,stiffness=320f),label="elastic glass")
+        
+        
         val selectNow by rememberUpdatedState<(Int)->Unit>({select(it)})
         MaterialTheme(colorScheme=if(dark) darkColorScheme(primary=accent,onPrimary=if(dark)Color(0xff21123d) else Color.White,background=base,onBackground=ink,surface=Color(0xff1c1c20),onSurface=ink) else lightColorScheme(primary=accent,onPrimary=if(dark)Color(0xff21123d) else Color.White,background=base,onBackground=ink,surface=Color.White,onSurface=ink), typography=Typography(bodyLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=16.sp,lineHeight=22.sp,letterSpacing=0.sp),bodyMedium=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=14.sp,lineHeight=20.sp,letterSpacing=0.sp),labelLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontWeight=FontWeight.Medium,fontSize=14.sp,letterSpacing=0.sp))) {
             CompositionLocalProvider(LocalContentColor provides ink) {
@@ -218,39 +246,60 @@ class Frontend {
                 }.getOrNull() else null
             }.background(base).statusBarsPadding()) {
                 key(tab,if(tab==3)settingsPage else 0) {
-                    Column(Modifier.fillMaxSize().layerBackdrop(backdrop).background(Brush.verticalGradient(listOf(base,lower))).then(Modifier).verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(top=18.dp,bottom=150.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                        if(tab!=3)Text("U G R A",fontSize=11.sp,letterSpacing=2.sp,color=ink.copy(alpha=.65f),fontWeight=FontWeight.Medium)
+                    Column(Modifier.fillMaxSize().layerBackdrop(backdrop).background(Brush.verticalGradient(listOf(base,lower))).then(Modifier).verticalScroll(if(tab==0)importScroll else rememberScrollState()).padding(horizontal=20.dp).padding(top=10.dp,bottom=110.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                        if(tab!=3)Text("U G R A",fontSize=10.sp,letterSpacing=2.sp,color=ink.copy(alpha=.65f),fontWeight=FontWeight.Medium)
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Text(listOf("Import","Studio","Library",if(settingsPage==1)"Glass customization" else if(settingsPage==2)"About" else if(settingsPage==3)"Theme" else "Settings")[tab],Modifier.weight(1f),fontSize=32.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-1.0).sp,color=ink)
-                            if(tab!=3) Box(Modifier.size(48.dp).background(surface.copy(alpha=.65f),CircleShape).border(.6.dp,ink.copy(alpha=.12f),CircleShape).clip(CircleShape).clickable(onClickLabel="Settings"){select(3)},contentAlignment=Alignment.Center){NavGlyph(3,ink)}
+                            if(tab!=3) Box(Modifier.size(44.dp).background(surface.copy(alpha=.40f),CircleShape).border(.6.dp,ink.copy(alpha=.12f),CircleShape).clip(CircleShape).clickable(onClickLabel="Settings"){select(3)},contentAlignment=Alignment.Center){NavGlyph(3,ink)}
                             else TextButton({select(previousMainTab)}){Text("Done")}
                         }
-                        if(tab!=3) Text(listOf("Turn a moment into a sticker.","Edit and create stickers.","Your sticker packs.")[tab],fontSize=15.sp,color=ink.copy(alpha=.65f))
+                        if(tab==1||tab==2) Text(if(tab==1)"Edit and create stickers." else "Your sticker packs.",fontSize=14.sp,color=ink.copy(alpha=.65f))
                         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if(busy || (tab==0 && status!="Ready")) Text(status.replace("1 animations","1 animation").replace("1 previews","1 preview"),fontSize=13.sp,color=ink.copy(alpha=.8f))
                         when(tab) {
                             0 -> {
                                 Group(surface) {
-                                    SoftField(link,{link=it},"Paste an X link",ink.copy(alpha=.045f),ink)
-                                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                        SoftButton({pulse();val c=a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager; if(c.hasPrimaryClip())link=c.primaryClip?.getItemAt(0)?.coerceToText(a)?.toString().orEmpty()},modifier=Modifier.weight(1f)){Text("Paste")}
-                                        ActionButton({pulse();a.fetchPost(link)},enabled=!busy&&link.isNotBlank(),modifier=Modifier.weight(1f)){Text("Fetch")}
+                                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                        BasicTextField(link,{link=it;copiedLink=null},modifier=Modifier.weight(1f).padding(vertical=12.dp),singleLine=true,textStyle=TextStyle(color=ink,fontSize=15.sp),cursorBrush=SolidColor(ink),decorationBox={inner->Box{if(link.isEmpty())Text("Paste an X link",color=ink.copy(alpha=.55f),fontSize=15.sp);inner()}})
+                                        Box(Modifier.size(44.dp).clip(CircleShape).clickable(enabled=!busy&&!transferActive,onClickLabel="Paste link"){pulse();link=readClip();copiedLink=null}.semantics{contentDescription="Paste link"},contentAlignment=Alignment.Center){NavGlyph(5,ink)}
+                                        AnimatedVisibility(validPostLink(link)&&!busy&&!transferActive){TextButton({pulse();focusManager.clearFocus();dismissedClip=link;copiedLink=null;a.fetchPost(link.trim())}){Text("Fetch",color=ink,fontWeight=FontWeight.SemiBold)}}
+                                    }
+                                    HorizontalDivider(color=ink.copy(alpha=.08f))
+                                    Row(Modifier.fillMaxWidth().clickable(enabled=!busy&&!transferActive){pulse();focusManager.clearFocus();copiedLink=null;a.pick()}.heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){NavGlyph(0,ink);Spacer(Modifier.width(12.dp));Text("Import from device",Modifier.weight(1f),fontSize=15.sp);Text("›",fontSize=23.sp,color=ink.copy(alpha=.55f))}
+                                }
+                                AnimatedVisibility(copiedLink!=null&&link.isBlank()&&!busy&&!transferActive){
+                                    Group(surface){Text("Import copied link?",fontWeight=FontWeight.SemiBold);Row{TextButton({val value=copiedLink.orEmpty();dismissedClip=value;copiedLink=null;link=value;focusManager.clearFocus();if(validPostLink(value))a.fetchPost(value)}){Text("Import")};TextButton({dismissedClip=copiedLink.orEmpty();copiedLink=null}){Text("Not now")}}}
+                                }
+                                AnimatedVisibility(current==null&&!busy&&files.isEmpty(),enter=fadeIn(),exit=fadeOut()){
+                                    Column(Modifier.fillMaxWidth().padding(top=48.dp,bottom=24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
+                                        NavGlyph(0,ink.copy(alpha=.38f));Text("Nothing imported yet",fontSize=17.sp,fontWeight=FontWeight.SemiBold);Text("Your imported animations will appear here.",fontSize=13.sp,color=ink.copy(alpha=.55f),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
                                     }
                                 }
-                                Group(surface){Row(Modifier.fillMaxWidth().clickable(enabled=!busy){pulse();a.pick()}.heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){NavGlyph(0,ink);Spacer(Modifier.width(12.dp));Text("Import from device",Modifier.weight(1f),fontSize=15.sp);Text("›",fontSize=23.sp,color=ink.copy(alpha=.55f))}}
-                                if(current==null&&!busy){SectionLabel("CURRENT IMPORT");EmptyPanel(surface,0,"No animation yet","Paste a public X link or choose a GIF or video from your device.")}
-                                if(files.isNotEmpty())Text(if(files.size==1)"1 animation" else "${files.size} animations",fontWeight=FontWeight.SemiBold)
-                                if(files.size>1) files.chunked(2).forEachIndexed { row, pair -> Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){pair.forEachIndexed{col,f->val i=row*2+col;Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(surface).clickable(enabled=!busy){pulse();a.chooseMedia(i)}.padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){Media(f,Modifier.fillMaxWidth().aspectRatio(1f));Text("GIF ${i+1}"+if(i==a.selectedMedia)" · Selected" else "",fontSize=12.sp)}};if(pair.size==1)Spacer(Modifier.weight(1f))} }
-                                if(files.size>1) Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
-                                    ClearBatchButton("Save all",0,ink,surface,enabled=!busy&&!transferActive,modifier=Modifier.fillMaxWidth(.68f).widthIn(max=280.dp)){pulse();a.batch(false)}
-                                    ClearBatchButton("Make all stickers",4,ink,surface,enabled=!busy&&!transferActive,modifier=Modifier.fillMaxWidth(.68f).widthIn(max=280.dp).onGloballyPositioned { sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f }.graphicsLayer {
-                                        val t=if(transferActive)transfer.value else 0f
-                                        val press=kotlin.math.sin(Math.PI.toFloat()*((t/.23f).coerceIn(0f,1f)))
-                                        scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press
-                                    }){pulse();pendingBatch=true;a.batch(true)}
+                                AnimatedVisibility(files.size>1 || current!=null,enter=fadeIn(),exit=fadeOut()){
+                                    Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                                        val multi=files.size>1
+                                        Text(if(multi)"${files.size} animations" else "1 animation",fontWeight=FontWeight.SemiBold)
+                                        if(multi) files.chunked(2).forEachIndexed { row,pair ->
+                                            Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                                                pair.forEachIndexed{col,f->val i=row*2+col
+                                                    Box(Modifier.weight(1f).aspectRatio(1.35f).clip(RoundedCornerShape(16.dp)).background(surface).clickable(enabled=!busy&&!transferActive){pulse();previewIndex=i;if(i!=a.selectedMedia||current==null)a.chooseMedia(i)}){
+                                                        if(f.isFile)Media(f,Modifier.fillMaxSize()) else Text("Preview unavailable",fontSize=11.sp,modifier=Modifier.align(Alignment.Center));Text("GIF ${i+1}",fontSize=11.sp,color=Color.White,modifier=Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha=.55f),RoundedCornerShape(7.dp)).padding(horizontal=7.dp,vertical=3.dp))
+                                                    }
+                                                };if(pair.size==1)Spacer(Modifier.weight(1f))
+                                            }
+                                        } else if(current!=null){
+                                            Box(Modifier.fillMaxWidth().heightIn(max=300.dp).aspectRatio(1.35f).clip(RoundedCornerShape(18.dp)).background(surface).clickable(enabled=!busy&&!transferActive){previewIndex=if(files.isEmpty())-1 else 0}){Media(current,Modifier.fillMaxSize())}
+                                        }
+                                        Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                            ClearBatchButton(if(multi)"Save all" else "Save GIF",0,ink,surface,enabled=!busy&&!transferActive&&(multi||original),modifier=Modifier.widthIn(max=280.dp).fillMaxWidth(.68f)){pulse();if(multi)a.batch(false) else a.export(true)}
+                                            ClearBatchButton(if(multi)"Make all stickers" else "Make sticker",4,ink,surface,enabled=!busy&&!transferActive&&(multi||original),modifier=Modifier.widthIn(max=280.dp).fillMaxWidth(.68f).onGloballyPositioned { sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f }.graphicsLayer {
+                                                val t=if(transferActive)transfer.value else 0f
+                                                val press=kotlin.math.sin(Math.PI.toFloat()*((t/.23f).coerceIn(0f,1f)))
+                                                scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press
+                                            }){pulse();pendingBatch=true;if(multi)a.batch(true) else a.sticker()}
+                                        }
+                                    }
                                 }
-                                if(current!=null) { SectionLabel("SELECTED ANIMATION"); Group(surface) { Media(current,Modifier.fillMaxWidth().height(260.dp)) } }
-                                if(original){ActionButton({pulse();a.sticker()},enabled=!busy&&!transferActive,modifier=Modifier.fillMaxWidth()){Text("Create sticker")}; Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SoftButton({pulse();a.export(true)},enabled=!busy&&!transferActive,modifier=Modifier.weight(1f)){Text("Save GIF")};SoftButton({pulse();a.export(false)},enabled=!busy&&!transferActive,modifier=Modifier.weight(1f)){Text("Save original")}};SoftButton({select(1)},enabled=!busy&&!transferActive,modifier=Modifier.fillMaxWidth()){Text("Open Studio")}}
                             }
                             1 -> {
                                 val shown = remember(rev){if(busy)null else a.studioShown?.takeIf{it.isFile}?:current}
@@ -291,12 +340,12 @@ class Frontend {
                             else -> {
                                 if(settingsPage!=0) TextButton({pulse();settingsPage=0}){Text("‹  Settings")}
                                 if(settingsPage==0){
-                                    Group(surface){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GIF2Sticker by Ugra",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 16 · Liquid transfer",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
+                                    Group(surface){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GIF2Sticker by Ugra",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 17 · Adaptive import",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
                                     SectionLabel("APPEARANCE")
                                     Group(surface){
                                         SettingLink("Theme · $mode"){pulse();settingsPage=3}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
-                                        SettingSwitch("GIF-based colours",adaptive){pulse();adaptive=it;prefs.edit().putBoolean("adaptive",it).apply()}
+                                        SettingSwitch("GIF-based colours outside Import",adaptive){pulse();adaptive=it;prefs.edit().putBoolean("adaptive",it).apply()}
                                     }
                                     SectionLabel("LIQUID GLASS")
                                     Group(surface){
@@ -324,7 +373,7 @@ class Frontend {
                                 } else if(settingsPage==3){
                                     Group(surface){Choice("Theme",listOf("System","Light","Dark","AMOLED"),listOf("System","Light","Dark","AMOLED").indexOf(mode).coerceAtLeast(0)){pulse();mode=listOf("System","Light","Dark","AMOLED")[it];prefs.edit().putString("mode",mode).apply()}}
                                 } else {
-                                    Group(surface){Text("GIF2Sticker by Ugra · V16",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
+                                    Group(surface){Text("GIF2Sticker by Ugra · V17",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
                                     SectionLabel("OPEN-SOURCE ACKNOWLEDGEMENTS")
                                     Group(surface){Text("Backdrop by Kyant0 · Apache 2.0\nJetpack Compose · Apache 2.0\nFFmpeg contributors · LGPL build\nlibwebp contributors · BSD-style\nVisual inspiration: BitChord",fontSize=14.sp)}
                                 }
@@ -341,7 +390,7 @@ class Frontend {
                     val arrival=transferActive&&transfer.value>.63f
                     val slide by animateDpAsState(cell*(if(arrival)1 else navIndex.coerceAtLeast(0)).toFloat(),spring(dampingRatio=.8f,stiffness=320f),label="navigation")
                     val pill=RoundedCornerShape(29.dp)
-                    if(navIndex>=0) Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().graphicsLayer{scaleX=stretch;scaleY=1f+(stretch-1f)*.45f}.then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={blur(softness/2);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.35.dp)})else Modifier.background(surface,pill)).background(ink.copy(alpha=if(enabled).035f else .10f),pill))
+                    if(navIndex>=0) Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={blur(softness/2);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.12.dp)})else Modifier.background(surface,pill)).background(ink.copy(alpha=if(enabled).035f else .10f),pill))
                     Row(Modifier.fillMaxSize().pointerInput(Unit){detectHorizontalDragGestures(onDragStart={dragging=true},onDragEnd={dragging=false},onDragCancel={dragging=false}){change,_->change.consume();selectNow(navOrder[(change.position.x/(size.width/3f)).toInt().coerceIn(0,2)])}}){navOrder.forEach { i ->
                         val label=when(i){0->"Import";2->"Library";else->"Studio"}
                         Column(Modifier.weight(1f).fillMaxHeight().then(if(i==2)Modifier.onGloballyPositioned{libraryCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f)}else Modifier).clip(pill).clickable(interactionSource=navPress,indication=null){select(i)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
@@ -351,6 +400,19 @@ class Frontend {
                     }}
                 }
                 if(transferActive) Box(Modifier.matchParentSize().pointerInput(Unit){awaitPointerEventScope{while(true){awaitPointerEvent().changes.forEach{it.consume()}}}})
+            }
+            if(previewIndex!=null && tab==0 && !transferActive){
+                val index=previewIndex!!
+                val ready=!busy && original && current!=null && (index<0 || a.selectedMedia==index)
+                AlertDialog(onDismissRequest={previewIndex=null},title={Text(if(index<0)"Animation" else "GIF ${index+1}")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Media(if(ready)current else files.getOrNull(index),Modifier.fillMaxWidth().height(190.dp))
+                    if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if(!ready&&!busy)Text(status,fontSize=13.sp)
+                    SoftButton({previewIndex=null;pulse();a.export(true)},enabled=ready,modifier=Modifier.fillMaxWidth()){Text("Save GIF")}
+                    SoftButton({previewIndex=null;pulse();a.export(false)},enabled=ready,modifier=Modifier.fillMaxWidth()){Text("Save original")}
+                    ActionButton({previewIndex=null;pulse();pendingBatch=true;a.sticker()},enabled=ready,modifier=Modifier.fillMaxWidth()){Text("Make sticker")}
+                    SoftButton({previewIndex=null;select(1)},enabled=ready,modifier=Modifier.fillMaxWidth()){Text("Edit in Studio")}
+                }},confirmButton={TextButton({previewIndex=null}){Text("Close")}})
             }
             if(naming)AlertDialog(onDismissRequest={naming=false},title={Text("Sticker pack")},text={OutlinedTextField(name,{name=it.take(60)},singleLine=true)},confirmButton={TextButton({a.rename(namedPack,name.trim());naming=false},enabled=name.isNotBlank()){Text("Save")}},dismissButton={TextButton({naming=false}){Text("Cancel")}})
             if(detail!=null&&!deleting)AlertDialog(onDismissRequest={detail=null},title={Text("Sticker")},text={Media(detail,Modifier.fillMaxWidth().height(230.dp))},confirmButton={TextButton({detail=null}){Text("Done")}},dismissButton={TextButton({deleting=true}){Text("Delete")}})
@@ -385,6 +447,7 @@ class Frontend {
         0->{val p=Path().apply{moveTo(9f,2f);lineTo(15f,2f);lineTo(15f,11f);lineTo(20f,11f);lineTo(12f,19f);lineTo(4f,11f);lineTo(9f,11f);close()};drawPath(p,ink);drawRoundRect(ink,Offset(3f,20f),Size(18f,3f),CornerRadius(1.5f))}
         1->{drawCircle(ink,3.8f,Offset(5.5f,5.5f),style=Stroke(2.5f));drawCircle(ink,3.8f,Offset(5.5f,18.5f),style=Stroke(2.5f));drawLine(ink,Offset(8f,7f),Offset(21f,19f),3f);drawLine(ink,Offset(8f,17f),Offset(21f,5f),3f)}
         2->{drawRoundRect(ink,Offset(3f,7f),Size(18f,16f),CornerRadius(3f));drawRoundRect(ink,Offset(5f,3.5f),Size(14f,2.5f),CornerRadius(1f));drawRoundRect(ink,Offset(7f,0f),Size(10f,2.5f),CornerRadius(1f))}
+        5->{drawRoundRect(ink,Offset(4f,4f),Size(16f,18f),CornerRadius(3f),style=Stroke(2f));drawRoundRect(ink,Offset(8f,1f),Size(8f,5f),CornerRadius(2f));drawLine(ink,Offset(8f,11f),Offset(16f,11f),2f);drawLine(ink,Offset(8f,15f),Offset(16f,15f),2f)}
         4->{val p=Path().apply{moveTo(7f,3f);lineTo(17f,3f);quadraticBezierTo(21f,3f,21f,7f);lineTo(21f,14f);lineTo(14f,21f);lineTo(7f,21f);quadraticBezierTo(3f,21f,3f,17f);lineTo(3f,7f);quadraticBezierTo(3f,3f,7f,3f);close()};drawPath(p,ink,style=Stroke(2.2f));drawLine(ink,Offset(14f,21f),Offset(14f,14f),2.2f);drawLine(ink,Offset(14f,14f),Offset(21f,14f),2.2f)}
         else->{drawCircle(ink,8f,Offset(12f,12f),style=Stroke(5f));repeat(8){i->rotate(i*45f,Offset(12f,12f)){drawRoundRect(ink,Offset(10f,0f),Size(4f,5f),CornerRadius(1f))}}}
     }}
@@ -467,3 +530,11 @@ private const val WATER_TRANSFER_SHADER = """
         return content.eval(samplePos);
     }
 """
+
+private fun validPostLink(value:String):Boolean = runCatching {
+    val uri=android.net.Uri.parse(value.trim())
+    val host=uri.host?.lowercase().orEmpty()
+    (uri.scheme=="https" || uri.scheme=="http") &&
+        (host=="x.com"||host.endsWith(".x.com")||host=="twitter.com"||host.endsWith(".twitter.com")) &&
+        Regex("/status/\\d+(?:/|$)").containsMatchIn(uri.path.orEmpty())
+}.getOrDefault(false)
