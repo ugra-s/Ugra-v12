@@ -1,5 +1,14 @@
 package com.gif2sticker.app
 
+import android.graphics.RuntimeShader
+import android.graphics.RenderEffect
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
@@ -75,12 +84,28 @@ class Frontend {
         val rev = revision
         val busy = a.busy
         val status = a.message
-        val files = remember(rev) { if(busy) emptyList() else (0 until a.mediaItems.size).map { a.mediaFile(it,"_thumb.gif") } }
-        val current = remember(rev) { if(busy) null else a.animation.takeIf { it.isFile } }
-        val original = remember(rev) { if(busy) false else a.current.isFile }
+        var pendingBatch by remember { mutableStateOf(false) }
+        var transferActive by remember { mutableStateOf(false) }
+        var batchResult by remember { mutableStateOf<String?>(null) }
+        val transfer = remember { Animatable(0f) }
+        val waterShader = remember { runCatching { RuntimeShader(WATER_TRANSFER_SHADER) }.getOrNull() }
+        var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+        var sourceCenter by remember { mutableStateOf(Offset.Unspecified) }
+        var sourceVisible by remember { mutableStateOf(false) }
+        var libraryCenter by remember { mutableStateOf(Offset.Unspecified) }
+        var transferStart by remember { mutableStateOf(Offset.Zero) }
+        var transferEnd by remember { mutableStateOf(Offset.Zero) }
+        var lastFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+        var lastCurrent by remember { mutableStateOf<File?>(null) }
+        var lastOriginal by remember { mutableStateOf(false) }
+        val files = remember(rev,pendingBatch) { if(busy) { if(pendingBatch) lastFiles else emptyList() } else (0 until a.mediaItems.size).map { a.mediaFile(it,"_thumb.gif") } }
+        val current = remember(rev,pendingBatch) { if(busy) { if(pendingBatch) lastCurrent else null } else a.animation.takeIf { it.isFile } }
+        val original = remember(rev,pendingBatch) { if(busy) pendingBatch&&lastOriginal else a.current.isFile }
+        SideEffect { if(!busy){lastFiles=files;lastCurrent=current;lastOriginal=original} }
         val packs = remember(rev) { if(busy) emptyList() else StickerProvider.packs(a).toList() }
         val prefs = remember { a.getSharedPreferences("glass", Context.MODE_PRIVATE) }
         var tab by remember { mutableIntStateOf(0) }
+        var previousMainTab by remember { mutableIntStateOf(0) }
         var settingsPage by remember { mutableIntStateOf(0) }
         var expandedPack by remember { mutableStateOf<String?>(null) }
         var tool by remember { mutableIntStateOf(0) }
@@ -90,7 +115,7 @@ class Frontend {
         var softness by remember { mutableFloatStateOf(prefs.getFloat("blur",8f)) }
         var enabled by remember { mutableStateOf(prefs.getBoolean("enabled",true)) }
         var haptic by remember { mutableStateOf(prefs.getBoolean("haptic",true)) }
-        var dispersion by remember { mutableStateOf(prefs.getBoolean("dispersion",true)) }
+        var dispersion by remember { mutableStateOf(prefs.getBoolean("dispersion_v16",false)) }
         var adaptive by remember { mutableStateOf(prefs.getBoolean("adaptive",true)) }
         var intensity by remember { mutableIntStateOf(prefs.getInt("intensity",1).coerceIn(0,2)) }
         var opacity by remember { mutableFloatStateOf(prefs.getFloat("opacity",.10f)) }
@@ -123,7 +148,9 @@ class Frontend {
             }
         }
         SideEffect { androidx.core.view.WindowCompat.getInsetsController(a.window,a.window.decorView).isAppearanceLightStatusBars=!dark }
-        androidx.activity.compose.BackHandler(enabled=tab==3&&settingsPage!=0){settingsPage=0}
+        androidx.activity.compose.BackHandler(enabled=tab==3||transferActive){
+            if(!transferActive){if(settingsPage!=0)settingsPage=0 else tab=previousMainTab}
+        }
         val lower=if(mode=="AMOLED")base else sampled?.let{lerp(base,it,if(dark).09f else .06f)}?:base
         val accent = if(dark) Color(0xffb59aff) else Color(0xff6841c6)
         val surface = if(dark) Color(0xff18181c) else Color.White
@@ -146,10 +173,33 @@ class Frontend {
         }
         var wasBusy by remember { mutableStateOf(busy) }
         LaunchedEffect(busy,status) {
-            if(wasBusy&&!busy)pulse(if(status.startsWith("Error",true)||status.contains("failed",true))3 else 2)
+            val finished=wasBusy&&!busy
             wasBusy=busy
+            if(finished){
+                if(pendingBatch){
+                    pendingBatch=false
+                    val created=Regex("^(\\d+) stickers created").find(status)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    if(created>0 && tab==0){
+                        batchResult=status
+                        // Let the completed layout publish fresh button coordinates.
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        if(tab!=0)return@LaunchedEffect
+                        val start=sourceCenter-rootOrigin
+                        val end=libraryCenter-rootOrigin
+                        if(sourceVisible&&start.x.isFinite()&&start.y.isFinite()&&end.x.isFinite()&&end.y.isFinite()&&end.y>start.y+8f){
+                            transferStart=start;transferEnd=end
+                            transfer.snapTo(0f)
+                            transferActive=true
+                            try { transfer.animateTo(1f,tween(durationMillis=1900,easing=LinearEasing));tab=2;previousMainTab=2 }
+                            finally { transferActive=false }
+                        } else {tab=2;previousMainTab=2}
+                        pulse(if(status.contains("failed",true))3 else 2)
+                    } else pulse(if(created==0||status.contains("failed",true))3 else 2)
+                } else pulse(if(status.startsWith("Error",true)||status.contains("failed",true))3 else 2)
+            }
         }
-        fun select(i:Int) { if(tab!=i){tab=i;settingsPage=0;pulse()} }
+        fun select(i:Int) { if(!transferActive&&tab!=i){if(i==3)previousMainTab=tab else previousMainTab=i;tab=i;settingsPage=0;pulse()} }
         var dragging by remember { mutableStateOf(false) }
         val navPress=remember { MutableInteractionSource() }
         val pressed by navPress.collectIsPressedAsState()
@@ -157,11 +207,24 @@ class Frontend {
         val selectNow by rememberUpdatedState<(Int)->Unit>({select(it)})
         MaterialTheme(colorScheme=if(dark) darkColorScheme(primary=accent,onPrimary=if(dark)Color(0xff21123d) else Color.White,background=base,onBackground=ink,surface=Color(0xff1c1c20),onSurface=ink) else lightColorScheme(primary=accent,onPrimary=if(dark)Color(0xff21123d) else Color.White,background=base,onBackground=ink,surface=Color.White,onSurface=ink), typography=Typography(bodyLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=16.sp,lineHeight=22.sp,letterSpacing=0.sp),bodyMedium=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=14.sp,lineHeight=20.sp,letterSpacing=0.sp),labelLarge=TextStyle(fontFamily=FontFamily.SansSerif,fontWeight=FontWeight.Medium,fontSize=14.sp,letterSpacing=0.sp))) {
             CompositionLocalProvider(LocalContentColor provides ink) {
-            Box(Modifier.fillMaxSize().background(base).statusBarsPadding()) {
+            Box(Modifier.fillMaxSize().onGloballyPositioned { rootOrigin=it.positionInRoot() }.graphicsLayer {
+                renderEffect=if(transferActive&&enabled&&waterShader!=null) runCatching {
+                    waterShader.setFloatUniform("progress",transfer.value)
+                    waterShader.setFloatUniform("origin",transferStart.x,transferStart.y)
+                    waterShader.setFloatUniform("destination",transferEnd.x,transferEnd.y)
+                    waterShader.setFloatUniform("pixelScale",density)
+                    waterShader.setFloatUniform("resolution",size.width,size.height)
+                    RenderEffect.createRuntimeShaderEffect(waterShader,"content").asComposeRenderEffect()
+                }.getOrNull() else null
+            }.background(base).statusBarsPadding()) {
                 key(tab,if(tab==3)settingsPage else 0) {
                     Column(Modifier.fillMaxSize().layerBackdrop(backdrop).background(Brush.verticalGradient(listOf(base,lower))).then(Modifier).verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(top=18.dp,bottom=150.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         if(tab!=3)Text("U G R A",fontSize=11.sp,letterSpacing=2.sp,color=ink.copy(alpha=.65f),fontWeight=FontWeight.Medium)
-                        Text(listOf("Import","Studio","Library",if(settingsPage==1)"Glass customization" else if(settingsPage==2)"About" else if(settingsPage==3)"Theme" else "Settings")[tab],fontSize=32.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-1.0).sp,color=ink)
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Text(listOf("Import","Studio","Library",if(settingsPage==1)"Glass customization" else if(settingsPage==2)"About" else if(settingsPage==3)"Theme" else "Settings")[tab],Modifier.weight(1f),fontSize=32.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-1.0).sp,color=ink)
+                            if(tab!=3) Box(Modifier.size(48.dp).background(surface.copy(alpha=.65f),CircleShape).border(.6.dp,ink.copy(alpha=.12f),CircleShape).clip(CircleShape).clickable(onClickLabel="Settings"){select(3)},contentAlignment=Alignment.Center){NavGlyph(3,ink)}
+                            else TextButton({select(previousMainTab)}){Text("Done")}
+                        }
                         if(tab!=3) Text(listOf("Turn a moment into a sticker.","Edit and create stickers.","Your sticker packs.")[tab],fontSize=15.sp,color=ink.copy(alpha=.65f))
                         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if(busy || (tab==0 && status!="Ready")) Text(status.replace("1 animations","1 animation").replace("1 previews","1 preview"),fontSize=13.sp,color=ink.copy(alpha=.8f))
@@ -178,9 +241,16 @@ class Frontend {
                                 if(current==null&&!busy){SectionLabel("CURRENT IMPORT");EmptyPanel(surface,0,"No animation yet","Paste a public X link or choose a GIF or video from your device.")}
                                 if(files.isNotEmpty())Text(if(files.size==1)"1 animation" else "${files.size} animations",fontWeight=FontWeight.SemiBold)
                                 if(files.size>1) files.chunked(2).forEachIndexed { row, pair -> Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){pair.forEachIndexed{col,f->val i=row*2+col;Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(surface).clickable(enabled=!busy){pulse();a.chooseMedia(i)}.padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){Media(f,Modifier.fillMaxWidth().aspectRatio(1f));Text("GIF ${i+1}"+if(i==a.selectedMedia)" · Selected" else "",fontSize=12.sp)}};if(pair.size==1)Spacer(Modifier.weight(1f))} }
-                                if(files.size>1) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SoftButton({pulse();a.batch(false)},enabled=!busy,modifier=Modifier.weight(1f)){Text("Save all")};SoftButton({pulse();a.batch(true)},enabled=!busy,modifier=Modifier.weight(1f)){Text("Make all stickers")}}
+                                if(files.size>1) Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                    ClearBatchButton("Save all",0,ink,surface,enabled=!busy&&!transferActive,modifier=Modifier.fillMaxWidth(.68f).widthIn(max=280.dp)){pulse();a.batch(false)}
+                                    ClearBatchButton("Make all stickers",4,ink,surface,enabled=!busy&&!transferActive,modifier=Modifier.fillMaxWidth(.68f).widthIn(max=280.dp).onGloballyPositioned { sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f }.graphicsLayer {
+                                        val t=if(transferActive)transfer.value else 0f
+                                        val press=kotlin.math.sin(Math.PI.toFloat()*((t/.23f).coerceIn(0f,1f)))
+                                        scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press
+                                    }){pulse();pendingBatch=true;a.batch(true)}
+                                }
                                 if(current!=null) { SectionLabel("SELECTED ANIMATION"); Group(surface) { Media(current,Modifier.fillMaxWidth().height(260.dp)) } }
-                                if(original){ActionButton({pulse();a.sticker()},modifier=Modifier.fillMaxWidth()){Text("Create sticker")}; Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SoftButton({pulse();a.export(true)},modifier=Modifier.weight(1f)){Text("Save GIF")};SoftButton({pulse();a.export(false)},modifier=Modifier.weight(1f)){Text("Save original")}};SoftButton({select(1)},modifier=Modifier.fillMaxWidth()){Text("Open Studio")}}
+                                if(original){ActionButton({pulse();a.sticker()},enabled=!busy&&!transferActive,modifier=Modifier.fillMaxWidth()){Text("Create sticker")}; Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SoftButton({pulse();a.export(true)},enabled=!busy&&!transferActive,modifier=Modifier.weight(1f)){Text("Save GIF")};SoftButton({pulse();a.export(false)},enabled=!busy&&!transferActive,modifier=Modifier.weight(1f)){Text("Save original")}};SoftButton({select(1)},enabled=!busy&&!transferActive,modifier=Modifier.fillMaxWidth()){Text("Open Studio")}}
                             }
                             1 -> {
                                 val shown = remember(rev){if(busy)null else a.studioShown?.takeIf{it.isFile}?:current}
@@ -199,6 +269,7 @@ class Frontend {
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){SoftButton({pulse();edit(0)},enabled=original,modifier=Modifier.weight(1f)){Text("Preview edits")};SoftButton({pulse();edit(1)},enabled=original,modifier=Modifier.weight(1f)){Text("Save GIF")}};ActionButton({pulse();edit(2)},enabled=original,modifier=Modifier.fillMaxWidth()){Text("Create sticker   →")}
                             }
                             2 -> {
+                                batchResult?.let { Text(it,fontSize=13.sp,color=ink.copy(alpha=.8f)) }
                                 ActionButton({pulse();namedPack=null;name="";naming=true},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("+  New sticker pack")}
                                 if(packs.isEmpty()&&!busy)EmptyPanel(surface,2,"Your collection starts here","Create a pack and add at least three stickers to send it to WhatsApp.")
                                 packs.forEach{p->
@@ -220,7 +291,7 @@ class Frontend {
                             else -> {
                                 if(settingsPage!=0) TextButton({pulse();settingsPage=0}){Text("‹  Settings")}
                                 if(settingsPage==0){
-                                    Group(surface){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GIF2Sticker by Ugra",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 15 · Preview",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
+                                    Group(surface){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GIF2Sticker by Ugra",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 16 · Liquid transfer",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
                                     SectionLabel("APPEARANCE")
                                     Group(surface){
                                         SettingLink("Theme · $mode"){pulse();settingsPage=3}
@@ -233,7 +304,7 @@ class Frontend {
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
                                         SettingLink("Glass customization"){pulse();settingsPage=1}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
-                                        SettingSwitch("Chromatic dispersion",dispersion){pulse();dispersion=it;prefs.edit().putBoolean("dispersion",it).apply()}
+                                        SettingSwitch("Chromatic dispersion",dispersion){pulse();dispersion=it;prefs.edit().putBoolean("dispersion_v16",it).apply()}
                                     }
                                     SectionLabel("INTERACTION")
                                     Group(surface){
@@ -253,7 +324,7 @@ class Frontend {
                                 } else if(settingsPage==3){
                                     Group(surface){Choice("Theme",listOf("System","Light","Dark","AMOLED"),listOf("System","Light","Dark","AMOLED").indexOf(mode).coerceAtLeast(0)){pulse();mode=listOf("System","Light","Dark","AMOLED")[it];prefs.edit().putString("mode",mode).apply()}}
                                 } else {
-                                    Group(surface){Text("GIF2Sticker by Ugra · V15",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
+                                    Group(surface){Text("GIF2Sticker by Ugra · V16",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
                                     SectionLabel("OPEN-SOURCE ACKNOWLEDGEMENTS")
                                     Group(surface){Text("Backdrop by Kyant0 · Apache 2.0\nJetpack Compose · Apache 2.0\nFFmpeg contributors · LGPL build\nlibwebp contributors · BSD-style\nVisual inspiration: BitChord",fontSize=14.sp)}
                                 }
@@ -263,13 +334,23 @@ class Frontend {
                     }
                 }
                 val shape=RoundedCornerShape(34.dp)
-                BoxWithConstraints(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal=18.dp,vertical=10.dp).fillMaxWidth().height(64.dp).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={shape},effects={blur(softness);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.35.dp)})else Modifier.background(base,shape)).background(base.copy(alpha=(.68f+opacity*.30f).coerceAtMost(.85f)),shape).padding(5.dp)) {
-                    val cell=maxWidth/4
-                    val slide by animateDpAsState(cell*tab.toFloat(),spring(dampingRatio=.65f,stiffness=300f),label="navigation")
+                val navOrder=listOf(0,2,1)
+                val navIndex=navOrder.indexOf(tab)
+                BoxWithConstraints(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal=18.dp,vertical=10.dp).fillMaxWidth().height(64.dp).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={shape},effects={blur(softness);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.35.dp)})else Modifier.background(base,shape)).background(base.copy(alpha=if(enabled)(.18f+opacity*.30f).coerceAtMost(.45f) else .95f),shape).padding(5.dp)) {
+                    val cell=maxWidth/3
+                    val arrival=transferActive&&transfer.value>.63f
+                    val slide by animateDpAsState(cell*(if(arrival)1 else navIndex.coerceAtLeast(0)).toFloat(),spring(dampingRatio=.8f,stiffness=320f),label="navigation")
                     val pill=RoundedCornerShape(29.dp)
-                    Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().graphicsLayer{scaleX=stretch;scaleY=1f+(stretch-1f)*.45f}.then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={blur(softness/2);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.35.dp)})else Modifier.background(surface,pill)).background(accent.copy(alpha=if(enabled).16f else .18f),pill))
-                    Row(Modifier.fillMaxSize().pointerInput(Unit){detectHorizontalDragGestures(onDragStart={dragging=true},onDragEnd={dragging=false},onDragCancel={dragging=false}){change,_->change.consume();selectNow((change.position.x/(size.width/4f)).toInt().coerceIn(0,3))}}){listOf("Import","Studio","Library","Settings").forEachIndexed{i,t->Column(Modifier.weight(1f).fillMaxHeight().clip(pill).clickable(interactionSource=navPress,indication=null){select(i)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){NavGlyph(i,ink.copy(alpha=if(tab==i)1f else .82f));Spacer(Modifier.height(3.dp));Text(t,fontSize=11.sp,color=ink.copy(alpha=if(tab==i)1f else .78f),fontWeight=if(tab==i)FontWeight.SemiBold else FontWeight.Medium,letterSpacing=0.sp)}}}
+                    if(navIndex>=0) Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().graphicsLayer{scaleX=stretch;scaleY=1f+(stretch-1f)*.45f}.then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={blur(softness/2);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.35.dp)})else Modifier.background(surface,pill)).background(ink.copy(alpha=if(enabled).035f else .10f),pill))
+                    Row(Modifier.fillMaxSize().pointerInput(Unit){detectHorizontalDragGestures(onDragStart={dragging=true},onDragEnd={dragging=false},onDragCancel={dragging=false}){change,_->change.consume();selectNow(navOrder[(change.position.x/(size.width/3f)).toInt().coerceIn(0,2)])}}){navOrder.forEach { i ->
+                        val label=when(i){0->"Import";2->"Library";else->"Studio"}
+                        Column(Modifier.weight(1f).fillMaxHeight().then(if(i==2)Modifier.onGloballyPositioned{libraryCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f)}else Modifier).clip(pill).clickable(interactionSource=navPress,indication=null){select(i)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+                            Box(Modifier.graphicsLayer { if(i==2&&transferActive){val wave=kotlin.math.sin(Math.PI.toFloat()*((transfer.value-.56f)/.44f).coerceIn(0f,1f));translationY=-2.dp.toPx()*wave;scaleX=1f+.035f*wave;scaleY=scaleX} }){NavGlyph(i,ink.copy(alpha=if(tab==i||arrival&&i==2)1f else .88f))}
+                            Spacer(Modifier.height(3.dp));Text(label,fontSize=11.sp,color=ink.copy(alpha=if(tab==i||arrival&&i==2)1f else .82f),fontWeight=if(tab==i||arrival&&i==2)FontWeight.SemiBold else FontWeight.Medium,letterSpacing=0.sp)
+                        }
+                    }}
                 }
+                if(transferActive) Box(Modifier.matchParentSize().pointerInput(Unit){awaitPointerEventScope{while(true){awaitPointerEvent().changes.forEach{it.consume()}}}})
             }
             if(naming)AlertDialog(onDismissRequest={naming=false},title={Text("Sticker pack")},text={OutlinedTextField(name,{name=it.take(60)},singleLine=true)},confirmButton={TextButton({a.rename(namedPack,name.trim());naming=false},enabled=name.isNotBlank()){Text("Save")}},dismissButton={TextButton({naming=false}){Text("Cancel")}})
             if(detail!=null&&!deleting)AlertDialog(onDismissRequest={detail=null},title={Text("Sticker")},text={Media(detail,Modifier.fillMaxWidth().height(230.dp))},confirmButton={TextButton({detail=null}){Text("Done")}},dismissButton={TextButton({deleting=true}){Text("Delete")}})
@@ -304,6 +385,7 @@ class Frontend {
         0->{val p=Path().apply{moveTo(9f,2f);lineTo(15f,2f);lineTo(15f,11f);lineTo(20f,11f);lineTo(12f,19f);lineTo(4f,11f);lineTo(9f,11f);close()};drawPath(p,ink);drawRoundRect(ink,Offset(3f,20f),Size(18f,3f),CornerRadius(1.5f))}
         1->{drawCircle(ink,3.8f,Offset(5.5f,5.5f),style=Stroke(2.5f));drawCircle(ink,3.8f,Offset(5.5f,18.5f),style=Stroke(2.5f));drawLine(ink,Offset(8f,7f),Offset(21f,19f),3f);drawLine(ink,Offset(8f,17f),Offset(21f,5f),3f)}
         2->{drawRoundRect(ink,Offset(3f,7f),Size(18f,16f),CornerRadius(3f));drawRoundRect(ink,Offset(5f,3.5f),Size(14f,2.5f),CornerRadius(1f));drawRoundRect(ink,Offset(7f,0f),Size(10f,2.5f),CornerRadius(1f))}
+        4->{val p=Path().apply{moveTo(7f,3f);lineTo(17f,3f);quadraticBezierTo(21f,3f,21f,7f);lineTo(21f,14f);lineTo(14f,21f);lineTo(7f,21f);quadraticBezierTo(3f,21f,3f,17f);lineTo(3f,7f);quadraticBezierTo(3f,3f,7f,3f);close()};drawPath(p,ink,style=Stroke(2.2f));drawLine(ink,Offset(14f,21f),Offset(14f,14f),2.2f);drawLine(ink,Offset(14f,14f),Offset(21f,14f),2.2f)}
         else->{drawCircle(ink,8f,Offset(12f,12f),style=Stroke(5f));repeat(8){i->rotate(i*45f,Offset(12f,12f)){drawRoundRect(ink,Offset(10f,0f),Size(4f,5f),CornerRadius(1f))}}}
     }}
 }}
@@ -334,3 +416,54 @@ class Frontend {
         Text(description,fontSize=13.sp,color=ink.copy(alpha=.65f),textAlign=androidx.compose.ui.text.style.TextAlign.Center,lineHeight=19.sp)
     }
 }
+
+
+// The action pills are intentionally not sampling their own recorded Backdrop layer.
+// This avoids the self-referencing render path that was unsafe in the V14 experiment.
+@Composable private fun ClearBatchButton(label:String,glyph:Int,ink:Color,surface:Color,enabled:Boolean,modifier:Modifier=Modifier,onClick:()->Unit){
+    val shape=RoundedCornerShape(28.dp)
+    val interaction=remember{MutableInteractionSource()}
+    val pressed by interaction.collectIsPressedAsState()
+    val amount by animateFloatAsState(if(pressed).97f else 1f,spring(dampingRatio=.8f,stiffness=450f),label="batch press")
+    Row(modifier.heightIn(min=48.dp).graphicsLayer{scaleX=amount;scaleY=amount}.background(Brush.verticalGradient(listOf(surface.copy(alpha=.54f),surface.copy(alpha=.14f),surface.copy(alpha=.36f))),shape).border(.65.dp,ink.copy(alpha=.13f),shape).clip(shape).clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onClick=onClick).padding(horizontal=10.dp,vertical=10.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+        val color=ink.copy(alpha=if(enabled)1f else .48f)
+        NavGlyph(glyph,color);Spacer(Modifier.width(8.dp));Text(label,color=color,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
+    }
+}
+
+// Native AGSL: only sample the underlying UI at displaced coordinates. No stroke,
+// painted connector, particles, or colour tint. Distance is measured between the
+// actual laid-out button centres, and the directional wave dies at the receiver.
+private const val WATER_TRANSFER_SHADER = """
+    uniform shader content;
+    uniform float progress;
+    uniform float2 origin;
+    uniform float2 destination;
+    uniform float2 resolution;
+    uniform float pixelScale;
+    half4 main(float2 p) {
+        float2 delta = destination - origin;
+        float len = max(length(delta), 1.0);
+        float2 axis = delta / len;
+        float2 side = float2(axis.y, -axis.x);
+        float2 rel = p - origin;
+        float along = dot(rel, axis);
+        float lateralPx = dot(rel, side);
+        float unit = max(pixelScale, 1.0);
+        float travel = smoothstep(0.08, 0.86, progress);
+        float strength = smoothstep(0.0, 0.13, progress) * (1.0 - smoothstep(0.78, 1.0, progress));
+        float connect = smoothstep(0.12, 0.48, progress) * (1.0 - smoothstep(0.59, 0.92, progress));
+        float yn = (along - len * 0.5) / max(len * 0.5, 1.0);
+        float lateral = lateralPx / ((38.0 + 11.0 * cos(yn * 3.14159265)) * unit);
+        float yn2 = yn * yn;
+        float neck = exp(-lateral*lateral*1.2 - yn2*yn2*yn2*1.1) * connect;
+        float c = lateralPx / unit;
+        float d = (along - len * travel) / unit + c*c*0.0017;
+        float env = exp(-d*d/390.0-c*c/3100.0)*strength;
+        float wave = sin(d*0.225)*env;
+        float gate = smoothstep(-10.0*unit, 0.0, along) * (1.0-smoothstep(len, len+26.0*unit, along));
+        float2 displacement = (side * lateralPx * (neck*0.20 + wave*0.065) + axis * unit * (wave*14.0 + yn*neck*7.0)) * gate;
+        float2 samplePos = clamp(p + displacement, float2(0.0), max(resolution-float2(1.0),float2(0.0)));
+        return content.eval(samplePos);
+    }
+"""
