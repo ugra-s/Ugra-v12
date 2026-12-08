@@ -10,6 +10,16 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.draw.blur as composeBlur
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -278,17 +288,11 @@ class Frontend {
                                 AnimatedVisibility(files.size>1 || current!=null,enter=fadeIn(),exit=fadeOut()){
                                     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                                         val multi=files.size>1
-                                        Text(if(multi)"${files.size} animations" else "1 animation",fontWeight=FontWeight.SemiBold)
-                                        if(multi) files.chunked(2).forEachIndexed { row,pair ->
-                                            Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                                                pair.forEachIndexed{col,f->val i=row*2+col
-                                                    Box(Modifier.weight(1f).aspectRatio(1.35f).clip(RoundedCornerShape(16.dp)).background(surface).clickable(enabled=!busy&&!transferActive){pulse();previewIndex=i;if(i!=a.selectedMedia||current==null)a.chooseMedia(i)}){
-                                                        if(f.isFile)Media(f,Modifier.fillMaxSize()) else Text("Preview unavailable",fontSize=11.sp,modifier=Modifier.align(Alignment.Center));Text("GIF ${i+1}",fontSize=11.sp,color=Color.White,modifier=Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha=.55f),RoundedCornerShape(7.dp)).padding(horizontal=7.dp,vertical=3.dp))
-                                                    }
-                                                };if(pair.size==1)Spacer(Modifier.weight(1f))
-                                            }
-                                        } else if(current!=null){
-                                            Box(Modifier.fillMaxWidth().heightIn(max=300.dp).aspectRatio(1.35f).clip(RoundedCornerShape(18.dp)).background(surface).clickable(enabled=!busy&&!transferActive){previewIndex=if(files.isEmpty())-1 else 0}){Media(current,Modifier.fillMaxSize())}
+                                        val gallery=if(multi)files else listOfNotNull(current)
+                                        if(gallery.isNotEmpty()) FrostedImportPanel(gallery,ink,surface,dark,enabled,!busy&&!transferActive){index ->
+                                            pulse()
+                                            previewIndex=if(files.isEmpty())-1 else index
+                                            if(multi&&(index!=a.selectedMedia||current==null))a.chooseMedia(index)
                                         }
                                         Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
                                             ClearBatchButton(if(multi)"Save all" else "Save GIF",0,ink,surface,enabled=!busy&&!transferActive&&(multi||original),modifier=Modifier.widthIn(max=280.dp).fillMaxWidth(.68f)){pulse();if(multi)a.batch(false) else a.export(true)}
@@ -373,7 +377,7 @@ class Frontend {
                                 } else if(settingsPage==3){
                                     Group(surface){Choice("Theme",listOf("System","Light","Dark","AMOLED"),listOf("System","Light","Dark","AMOLED").indexOf(mode).coerceAtLeast(0)){pulse();mode=listOf("System","Light","Dark","AMOLED")[it];prefs.edit().putString("mode",mode).apply()}}
                                 } else {
-                                    Group(surface){Text("GIF2Sticker by Ugra · V17",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
+                                    Group(surface){Text("GIF2Sticker by Ugra · V18",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
                                     SectionLabel("OPEN-SOURCE ACKNOWLEDGEMENTS")
                                     Group(surface){Text("Backdrop by Kyant0 · Apache 2.0\nJetpack Compose · Apache 2.0\nFFmpeg contributors · LGPL build\nlibwebp contributors · BSD-style\nVisual inspiration: BitChord",fontSize=14.sp)}
                                 }
@@ -385,16 +389,16 @@ class Frontend {
                 val shape=RoundedCornerShape(34.dp)
                 val navOrder=listOf(0,2,1)
                 val navIndex=navOrder.indexOf(tab)
-                BoxWithConstraints(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal=18.dp,vertical=10.dp).fillMaxWidth().height(64.dp).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={shape},effects={blur(softness);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.35.dp)})else Modifier.background(base,shape)).background(base.copy(alpha=if(enabled)(.18f+opacity*.30f).coerceAtMost(.45f) else .95f),shape).padding(5.dp)) {
+                BoxWithConstraints(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal=18.dp,vertical=10.dp).fillMaxWidth().height(64.dp).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={shape},effects={blur(softness);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.24.dp)})else Modifier.background(base,shape)).background(base.copy(alpha=if(enabled)(.18f+opacity*.30f).coerceAtMost(.45f) else .95f),shape).padding(5.dp)) {
                     val cell=maxWidth/3
                     val arrival=transferActive&&transfer.value>.63f
                     val slide by animateDpAsState(cell*(if(arrival)1 else navIndex.coerceAtLeast(0)).toFloat(),spring(dampingRatio=.8f,stiffness=320f),label="navigation")
                     val pill=RoundedCornerShape(29.dp)
-                    if(navIndex>=0) Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={blur(softness/2);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.12.dp)})else Modifier.background(surface,pill)).background(ink.copy(alpha=if(enabled).035f else .10f),pill))
+                    if(navIndex>=0) Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={blur(softness/2);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.08.dp)})else Modifier.background(surface,pill)).background(ink.copy(alpha=if(enabled).035f else .10f),pill))
                     Row(Modifier.fillMaxSize().pointerInput(Unit){detectHorizontalDragGestures(onDragStart={dragging=true},onDragEnd={dragging=false},onDragCancel={dragging=false}){change,_->change.consume();selectNow(navOrder[(change.position.x/(size.width/3f)).toInt().coerceIn(0,2)])}}){navOrder.forEach { i ->
                         val label=when(i){0->"Import";2->"Library";else->"Studio"}
                         Column(Modifier.weight(1f).fillMaxHeight().then(if(i==2)Modifier.onGloballyPositioned{libraryCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f)}else Modifier).clip(pill).clickable(interactionSource=navPress,indication=null){select(i)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-                            Box(Modifier.graphicsLayer { if(i==2&&transferActive){val wave=kotlin.math.sin(Math.PI.toFloat()*((transfer.value-.56f)/.44f).coerceIn(0f,1f));translationY=-2.dp.toPx()*wave;scaleX=1f+.035f*wave;scaleY=scaleX} }){NavGlyph(i,ink.copy(alpha=if(tab==i||arrival&&i==2)1f else .88f))}
+                            Box(Modifier.graphicsLayer { if(i==2&&transferActive){val wave=kotlin.math.sin(Math.PI.toFloat()*((transfer.value-.56f)/.44f).coerceIn(0f,1f));translationY=-2.dp.toPx()*wave;scaleX=1f+.035f*wave;scaleY=scaleX} }){NavGlyph(i,ink.copy(alpha=if(tab==i||arrival&&i==2)1f else .88f),20)}
                             Spacer(Modifier.height(3.dp));Text(label,fontSize=11.sp,color=ink.copy(alpha=if(tab==i||arrival&&i==2)1f else .82f),fontWeight=if(tab==i||arrival&&i==2)FontWeight.SemiBold else FontWeight.Medium,letterSpacing=0.sp)
                         }
                     }}
@@ -430,6 +434,89 @@ class Frontend {
 }
 @Composable private fun Media(file:File?,modifier:Modifier){if(file==null||!file.isFile)return;key(file.absolutePath,file.lastModified()){AndroidView(factory={context->ImageView(context).apply{scaleType=ImageView.ScaleType.FIT_CENTER;try{val d=ImageDecoder.decodeDrawable(ImageDecoder.createSource(file));setImageDrawable(d);if(d is AnimatedImageDrawable){d.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE;d.start()}}catch(_:Exception){}}},modifier=modifier.clip(RoundedCornerShape(16.dp)),onReset=null,onRelease={ (it.drawable as? AnimatedImageDrawable)?.stop();it.setImageDrawable(null) })}}
 
+// Decode a small first-frame bitmap for the frost, never for the exported media.
+// Separate image layers avoid the self-sampling Backdrop path used by earlier builds.
+@Composable private fun FrostBitmap(file:File?,modifier:Modifier,monochrome:Boolean=false){
+    val bitmap by produceState<ImageBitmap?>(null,file?.absolutePath,file?.lastModified()) {
+        value=null
+        if(file!=null&&file.isFile) value=withContext(Dispatchers.IO){
+            runCatching {
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)){decoder,info,_ ->
+                    decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w=info.size.width.coerceAtLeast(1)
+                    val h=info.size.height.coerceAtLeast(1)
+                    val scale=(144f/maxOf(w,h)).coerceAtMost(1f)
+                    decoder.setTargetSize((w*scale).toInt().coerceAtLeast(1),(h*scale).toInt().coerceAtLeast(1))
+                }.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val filter=remember(monochrome){if(monochrome)ColorFilter.colorMatrix(ColorMatrix().apply{setToSaturation(0f)})else null}
+    bitmap?.let{Image(it,contentDescription=null,modifier=modifier,contentScale=ContentScale.Crop,colorFilter=filter)}
+}
+
+@Composable private fun FrostedImportTile(file:File,index:Int,modifier:Modifier,ink:Color,surface:Color,dark:Boolean,frost:Boolean,tappable:Boolean,onTap:()->Unit){
+    val shape=RoundedCornerShape(12.dp)
+    Box(modifier.clip(shape).background(if(dark)Color(0xff28282a)else Color(0xffe5e5e7)).clickable(enabled=tappable,role=Role.Button,onClickLabel="Preview GIF ${index+1}",onClick=onTap).semantics{contentDescription="GIF ${index+1}"},contentAlignment=Alignment.Center){
+        if(file.isFile){
+            // The soft crop fills letterbox areas; the foreground remains fully fitted.
+            if(frost){
+                FrostBitmap(file,Modifier.matchParentSize().composeBlur(14.dp))
+                Box(Modifier.matchParentSize().background(surface.copy(alpha=if(dark).24f else .18f)))
+            }
+            Media(file,Modifier.fillMaxSize())
+        }else Text("Preview unavailable",fontSize=11.sp,color=ink.copy(alpha=.70f),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+@Composable private fun FrostedImportPanel(files:List<File>,ink:Color,surface:Color,dark:Boolean,frost:Boolean,tappable:Boolean,onTap:(Int)->Unit){
+    val count=files.size
+    val shape=RoundedCornerShape(22.dp)
+    val gap=8.dp
+    val cols=when(count){1->1;2->2;3->3;4->2;else->(count+1)/2}
+    val visibleCols=cols.coerceAtMost(3)
+    val tileHeight=when(count){1->190.dp;2,3->120.dp;4->100.dp;else->96.dp}
+    Box(Modifier.fillMaxWidth().shadow(if(frost)5.dp else 0.dp,shape,clip=false).clip(shape).background(if(dark)Color(0xff1d1d20)else Color(0xffe9e9ec))){
+        if(frost){
+            // Actual blurred, desaturated media under the frosted surface; no tint or outlines.
+            Row(Modifier.matchParentSize().composeBlur(24.dp),horizontalArrangement=Arrangement.spacedBy(0.dp)){
+                files.take(3).forEach{f->FrostBitmap(f,Modifier.weight(1f).fillMaxHeight(),monochrome=true)}
+            }
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(surface.copy(alpha=if(dark).76f else .74f),surface.copy(alpha=if(dark).67f else .54f),surface.copy(alpha=if(dark).78f else .70f)))))
+        }else Box(Modifier.matchParentSize().background(surface))
+        Column(Modifier.fillMaxWidth().border(.6.dp,if(dark)Color.White.copy(alpha=.09f)else Color.White.copy(alpha=.68f),shape).padding(10.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Text(if(count==1)"1 animation"else "$count animations",Modifier.weight(1f),fontSize=15.sp,fontWeight=FontWeight.SemiBold)
+                if(count>6)Text("Swipe  ›",fontSize=11.sp,color=ink.copy(alpha=.60f))
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()){
+                val cell=(maxWidth-gap*(visibleCols-1))/visibleCols
+                if(count<=6){
+                    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(gap)){
+                        files.indices.chunked(cols).forEach{row->
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(gap,Alignment.CenterHorizontally)){
+                                row.forEach{i->FrostedImportTile(files[i],i,Modifier.width(cell).height(tileHeight),ink,surface,dark,frost,tappable){onTap(i)}}
+                            }
+                        }
+                    }
+                }else{
+                    // One horizontal scroller for both rows, so there are never more than two.
+                    LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(gap)){
+                        items((0 until cols).toList()){col->
+                            Column(Modifier.width(cell),verticalArrangement=Arrangement.spacedBy(gap)){
+                                FrostedImportTile(files[col],col,Modifier.fillMaxWidth().height(tileHeight),ink,surface,dark,frost,tappable){onTap(col)}
+                                val next=col+cols
+                                if(next<count)FrostedImportTile(files[next],next,Modifier.fillMaxWidth().height(tileHeight),ink,surface,dark,frost,tappable){onTap(next)}
+                                else Spacer(Modifier.height(tileHeight))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable private fun SectionLabel(text:String){Text(text,fontSize=11.sp,letterSpacing=1.sp,color=LocalContentColor.current.copy(alpha=.65f),fontWeight=FontWeight.Medium,modifier=Modifier.padding(start=8.dp,top=4.dp))}
 @Composable private fun Group(surface:Color,content:@Composable ColumnScope.()->Unit){Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(surface).padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp),content=content)}
 @Composable private fun SettingLink(label:String,onClick:()->Unit){Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick=onClick).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f),fontSize=16.sp);Text("›",fontSize=25.sp,color=LocalContentColor.current.copy(alpha=.55f))}}
@@ -441,7 +528,7 @@ class Frontend {
     }
 }
 @Composable private fun SoftField(value:String,onChange:(String)->Unit,placeholder:String,surface:Color,ink:Color){BasicTextField(value,onChange,modifier=Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(surface).padding(horizontal=16.dp,vertical=16.dp),singleLine=true,textStyle=TextStyle(color=ink,fontSize=16.sp),cursorBrush=SolidColor(ink),decorationBox={inner->Box{if(value.isEmpty())Text(placeholder,color=ink.copy(alpha=.55f),fontSize=16.sp);inner()}})}
-@Composable private fun NavGlyph(index:Int,ink:Color){Canvas(Modifier.size(23.dp)){
+@Composable private fun NavGlyph(index:Int,ink:Color,sizeDp:Int=23){Canvas(Modifier.size(sizeDp.dp)){
     val u=size.width/24f
     scale(u,u,pivot=Offset.Zero){when(index){
         0->{val p=Path().apply{moveTo(9f,2f);lineTo(15f,2f);lineTo(15f,11f);lineTo(20f,11f);lineTo(12f,19f);lineTo(4f,11f);lineTo(9f,11f);close()};drawPath(p,ink);drawRoundRect(ink,Offset(3f,20f),Size(18f,3f),CornerRadius(1.5f))}
@@ -488,9 +575,9 @@ class Frontend {
     val interaction=remember{MutableInteractionSource()}
     val pressed by interaction.collectIsPressedAsState()
     val amount by animateFloatAsState(if(pressed).97f else 1f,spring(dampingRatio=.8f,stiffness=450f),label="batch press")
-    Row(modifier.heightIn(min=48.dp).graphicsLayer{scaleX=amount;scaleY=amount}.background(Brush.verticalGradient(listOf(surface.copy(alpha=.54f),surface.copy(alpha=.14f),surface.copy(alpha=.36f))),shape).border(.65.dp,ink.copy(alpha=.13f),shape).clip(shape).clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onClick=onClick).padding(horizontal=10.dp,vertical=10.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+    Row(modifier.heightIn(min=48.dp).graphicsLayer{scaleX=amount;scaleY=amount}.background(Brush.verticalGradient(listOf(surface.copy(alpha=.70f),surface.copy(alpha=.20f),surface.copy(alpha=.48f))),shape).border(.6.dp,if(ink.red>.5f)Color.White.copy(alpha=.18f) else Color.White.copy(alpha=.88f),shape).clip(shape).clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onClick=onClick).padding(horizontal=10.dp,vertical=10.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
         val color=ink.copy(alpha=if(enabled)1f else .48f)
-        NavGlyph(glyph,color);Spacer(Modifier.width(8.dp));Text(label,color=color,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
+        NavGlyph(glyph,color,21);Spacer(Modifier.width(8.dp));Text(label,color=color,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
     }
 }
 
@@ -527,7 +614,11 @@ private const val WATER_TRANSFER_SHADER = """
         float gate = smoothstep(-10.0*unit, 0.0, along) * (1.0-smoothstep(len, len+26.0*unit, along));
         float2 displacement = (side * lateralPx * (neck*0.20 + wave*0.065) + axis * unit * (wave*14.0 + yn*neck*7.0)) * gate;
         float2 samplePos = clamp(p + displacement, float2(0.0), max(resolution-float2(1.0),float2(0.0)));
-        return content.eval(samplePos);
+        half4 sampled = content.eval(samplePos);
+        // The slope of the refractive wave is faintly visible even on a uniform background.
+        // No painted contour or coloured overlay.
+        half sheen = half(cos(d*0.225)*env*gate*0.018);
+        return half4(clamp(sampled.rgb+half3(sheen)*sampled.a,half3(0.0),half3(sampled.a)),sampled.a);
     }
 """
 
