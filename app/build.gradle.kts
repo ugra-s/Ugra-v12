@@ -14,6 +14,17 @@ android {
         versionCode = 12
         versionName = "12.0-preview"
     }
+    signingConfigs {
+        getByName("debug") {
+            val explicitKey = System.getenv("UGRA_SIGNING_KEY_PATH")
+            if (!explicitKey.isNullOrBlank()) {
+                storeFile = file(explicitKey)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/libgifffmpeg.so" } }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
