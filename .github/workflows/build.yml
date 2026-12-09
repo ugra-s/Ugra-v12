@@ -63,10 +63,11 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$UGRA_DEBUG_KEYSTORE" || { echo "Missing UGRA_DEBUG_KEYSTORE secret"; exit 1; }
-          mkdir -p "$HOME/.android"
           umask 077
-          printf '%s' "$UGRA_DEBUG_KEYSTORE" | base64 --decode > "$HOME/.android/debug.keystore"
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          KEY="$RUNNER_TEMP/ugra-debug.keystore"
+          printf '%s' "$UGRA_DEBUG_KEYSTORE" | base64 --decode > "$KEY"
+          keytool -exportcert -keystore "$KEY" -storepass android -alias androiddebugkey | sha256sum | grep -F '04d9a0b92cacd7acc1b7ca103eba2b637ccdafd58d25f24d284ecacb77178e59'
+          echo "UGRA_SIGNING_KEY_PATH=$KEY" >> "$GITHUB_ENV"
       - name: Compile APK
         run: gradle :app:assembleDebug --stacktrace
       - name: Verify native binary packaged
@@ -79,7 +80,7 @@ jobs:
           test -n "$APKSIGNER"
           CERT="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk)"
           printf '%s\n' "$CERT"
-          printf '%s\n' "$CERT" | grep -F 'Signer #1 certificate SHA-256 digest: 04d9a0b92cacd7acc1b7ca103eba2b637ccdafd58d25f24d284ecacb77178e59'
+          printf '%s\n' "$CERT" | grep -Ei 'certificate SHA-256 digest: 04d9a0b92cacd7acc1b7ca103eba2b637ccdafd58d25f24d284ecacb77178e59([[:space:]]|$)'
       - uses: actions/upload-artifact@v4
         with:
           name: GIF2Sticker-V12-Preview-APK
