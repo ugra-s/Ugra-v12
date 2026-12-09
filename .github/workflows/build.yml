@@ -86,3 +86,20 @@ jobs:
           name: GIF2Sticker-V12-Preview-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish verified APK to private mobile releases
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.UGRA_UPDATES_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::Mobile publication not configured; laptop artifact remains available."
+            exit 0
+          fi
+          DEST="ugra-s/Ugra-Updates"
+          TAG="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/Ugra.apk"
+          gh release create "$TAG" "$RUNNER_TEMP/Ugra.apk" --repo "$DEST" --target main --title "Ugra preview $GITHUB_RUN_NUMBER" --notes "Verified debug-signed APK. Source commit: $GITHUB_SHA. Branch: $GITHUB_REF_NAME." --latest
