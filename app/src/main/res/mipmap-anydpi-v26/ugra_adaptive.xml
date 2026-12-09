@@ -1,5 +1,1 @@
-<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@mipmap/ugra_launcher" />
-    <foreground android:drawable="@android:color/transparent" />
-</adaptive-icon>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/gifpeel_icon_bg"/><foreground android:drawable="@drawable/gifpeel_icon_fg"/></adaptive-icon>
