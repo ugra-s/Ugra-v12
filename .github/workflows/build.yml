@@ -56,10 +56,30 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+      - name: Restore existing Android debug signing key
+        shell: bash
+        env:
+          UGRA_DEBUG_KEYSTORE: ${{ secrets.UGRA_DEBUG_KEYSTORE }}
+        run: |
+          set -euo pipefail
+          test -n "$UGRA_DEBUG_KEYSTORE" || { echo "Missing UGRA_DEBUG_KEYSTORE secret"; exit 1; }
+          mkdir -p "$HOME/.android"
+          umask 077
+          printf '%s' "$UGRA_DEBUG_KEYSTORE" | base64 --decode > "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey >/dev/null
       - name: Compile APK
         run: gradle :app:assembleDebug --stacktrace
       - name: Verify native binary packaged
         run: unzip -l app/build/outputs/apk/debug/app-debug.apk | grep 'lib/arm64-v8a/libgifffmpeg.so'
+      - name: Verify APK signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -n "$APKSIGNER"
+          CERT="$("$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk)"
+          printf '%s\n' "$CERT"
+          printf '%s\n' "$CERT" | grep -F 'Signer #1 certificate SHA-256 digest: 04d9a0b92cacd7acc1b7ca103eba2b637ccdafd58d25f24d284ecacb77178e59'
       - uses: actions/upload-artifact@v4
         with:
           name: GIF2Sticker-V12-Preview-APK
