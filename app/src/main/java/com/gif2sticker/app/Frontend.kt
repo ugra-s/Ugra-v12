@@ -137,6 +137,8 @@ class Frontend {
         var previousMainTab by remember { mutableIntStateOf(0) }
         var settingsPage by remember { mutableIntStateOf(0) }
         var themePicker by remember { mutableStateOf(false) }
+        val backgroundModes = listOf("Plain","Sculpted","Media")
+        var backgroundMode by remember { mutableStateOf(prefs.getString("background_v22","Sculpted")?.takeIf { it in backgroundModes } ?: "Sculpted") }
         var expandedPack by remember { mutableStateOf<String?>(null) }
         var packSearchOpen by remember { mutableStateOf(false) }
         var packSearch by remember { mutableStateOf("") }
@@ -192,6 +194,8 @@ class Frontend {
         // A distinct, background-only layer: in-content lenses never sample themselves.
         val controlBackdrop = rememberLayerBackdrop()
         val backgroundBrush = Brush.verticalGradient(listOf(base, if(mode=="AMOLED") base else if(dark) Color(0xff151518) else Color(0xffe9eaee)))
+        val opticalMode = if(mode=="AMOLED" || tab!=0) "Plain" else backgroundMode
+        val opticalMedia = current ?: files.firstOrNull()
         val view = LocalView.current
         val focusManager = LocalFocusManager.current
         fun readClip():String = runCatching {
@@ -287,11 +291,15 @@ class Frontend {
                     RenderEffect.createRuntimeShaderEffect(waterShader,"content").asComposeRenderEffect()
                 }.getOrNull() else null
             }.background(base).statusBarsPadding()) {
-                Box(Modifier.matchParentSize().layerBackdrop(controlBackdrop).background(if(tab==0)backgroundBrush else Brush.verticalGradient(listOf(base,lower))))
+                Box(Modifier.matchParentSize().layerBackdrop(controlBackdrop)) {
+                    OpticalBackground(opticalMode,opticalMedia,dark,base,if(tab==0)backgroundBrush else Brush.verticalGradient(listOf(base,lower)),Modifier.fillMaxSize())
+                }
                 // In-content optical controls sample the background-only sibling above.
                 val actionGlass=if(enabled) Modifier.drawBackdrop(backdrop=controlBackdrop,shape={RoundedCornerShape(28.dp)},effects={blur(softness*.45f);lens(refractionHeight=refraction,refractionAmount=refraction*.75f,chromaticAberration=false)},highlight={Highlight(width=.12.dp)}) else Modifier
                 key(tab,if(tab==3)settingsPage else 0) {
-                    Column(Modifier.fillMaxSize().layerBackdrop(backdrop).background(if(tab==0)backgroundBrush else Brush.verticalGradient(listOf(base,lower))).verticalScroll(if(tab==0)importScroll else if(tab==1)studioScroll else rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=if(tab==3)32.dp else 108.dp), verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                    Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+                    OpticalBackground(opticalMode,opticalMedia,dark,base,if(tab==0)backgroundBrush else Brush.verticalGradient(listOf(base,lower)),Modifier.matchParentSize())
+                    Column(Modifier.fillMaxSize().verticalScroll(if(tab==0)importScroll else if(tab==1)studioScroll else rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=if(tab==3)32.dp else 108.dp), verticalArrangement=Arrangement.spacedBy(9.dp)) {
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                                 if(tab!=3) Text("U G R A",fontSize=9.sp,letterSpacing=2.sp,color=ink.copy(alpha=.62f),fontWeight=FontWeight.Medium)
@@ -426,12 +434,15 @@ class Frontend {
                             else -> {
                                 if(settingsPage!=0) TextButton({pulse();settingsPage=0}){Text("‹  Settings")}
                                 if(settingsPage==0){
-                                    FrostGroup(surface,dark,enabled){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GIF2Sticker by Ugra",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 21 · Optical refinement",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
+                                    FrostGroup(surface,dark,enabled){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GIF2Sticker by Ugra",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 22 · Background experiment",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
                                     SectionLabel("APPEARANCE")
                                     FrostGroup(surface,dark,enabled){
                                         SettingLink("Theme",14,mode){pulse();themePicker=true}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
                                         SettingSwitch("Dynamic colours",adaptive,15){pulse();adaptive=it;prefs.edit().putBoolean("adaptive",it).apply()}
+                                        HorizontalDivider(color=ink.copy(alpha=.08f))
+                                        Choice("Import background",backgroundModes,backgroundModes.indexOf(backgroundMode).coerceAtLeast(0)){pulse();backgroundMode=backgroundModes[it];prefs.edit().putString("background_v22",backgroundMode).apply()}
+                                        Text("Compare the same glass over plain, sculpted and media backgrounds. AMOLED stays black.",fontSize=12.sp,color=ink.copy(alpha=.65f))
                                     }
                                     SectionLabel("LIQUID GLASS")
                                     FrostGroup(surface,dark,enabled){
@@ -461,7 +472,7 @@ class Frontend {
                                 } else if(settingsPage==3){
                                     FrostGroup(surface,dark,enabled){Choice("Theme",listOf("System","Light","Dark","AMOLED"),listOf("System","Light","Dark","AMOLED").indexOf(mode).coerceAtLeast(0)){pulse();mode=listOf("System","Light","Dark","AMOLED")[it];prefs.edit().putString("mode",mode).apply()}}
                                 } else {
-                                    FrostGroup(surface,dark,enabled){Text("GIF2Sticker by Ugra · V21",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
+                                    FrostGroup(surface,dark,enabled){Text("GIF2Sticker by Ugra · V22",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
                                     SectionLabel("OPEN-SOURCE ACKNOWLEDGEMENTS")
                                     FrostGroup(surface,dark,enabled){Text("Backdrop by Kyant0 · Apache 2.0\nJetpack Compose · Apache 2.0\nFFmpeg contributors · LGPL build\nlibwebp contributors · BSD-style\nVisual inspiration: BitChord",fontSize=14.sp)}
                                 }
@@ -469,6 +480,7 @@ class Frontend {
                             }
                         }
                     }
+                }
                 }
                 val shape=RoundedCornerShape(34.dp)
                 val navOrder=listOf(0,2,1)
@@ -523,6 +535,39 @@ class Frontend {
     }
 }
 @Composable private fun Media(file:File?,modifier:Modifier,playing:Boolean=true){if(file==null||!file.isFile)return;key(file.absolutePath,file.lastModified()){AndroidView(factory={context->ImageView(context).apply{scaleType=ImageView.ScaleType.FIT_CENTER;try{val d=ImageDecoder.decodeDrawable(ImageDecoder.createSource(file));setImageDrawable(d);if(d is AnimatedImageDrawable){d.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE;if(playing)d.start()}}catch(_:Exception){}}},modifier=modifier.clip(RoundedCornerShape(16.dp)),update={view->(view.drawable as? AnimatedImageDrawable)?.let{if(playing&&!it.isRunning)it.start() else if(!playing&&it.isRunning)it.stop()}},onReset=null,onRelease={ (it.drawable as? AnimatedImageDrawable)?.stop();it.setImageDrawable(null) })}}
+
+// Stationary optical test scene. The two backdrop layers use identical coordinates.
+@Composable private fun OpticalBackground(mode:String,media:File?,dark:Boolean,base:Color,brush:Brush,modifier:Modifier){
+    Box(modifier.background(brush)){
+        if(mode=="Media" && media?.isFile==true){
+            FrostBitmap(media,Modifier.matchParentSize().composeBlur(5.dp))
+            Box(Modifier.matchParentSize().background(base.copy(alpha=if(dark).67f else .60f)))
+        }else if(mode!="Plain"){
+            Canvas(Modifier.matchParentSize()){
+                val w=size.width
+                val h=size.height
+                if(w>0f && h>0f){
+                    val bright=if(dark)Color(0xff303039)else Color(0xfffafafd)
+                    val mid=if(dark)Color(0xff1d1e25)else Color(0xffd2d4dc)
+                    val shade=if(dark)Color(0xff101116)else Color(0xffb8bbc6)
+                    for(i in 0..2){
+                        val y=h*(.18f+i*.32f)
+                        val p=Path().apply{
+                            moveTo(-w*.3f,y+h*.12f)
+                            cubicTo(w*.10f,y-h*.30f,w*.44f,y+h*.22f,w*.78f,y-h*.04f)
+                            cubicTo(w*1.02f,y-h*.20f,w*1.15f,y-h*.12f,w*1.3f,y-h*.04f)
+                            lineTo(w*1.3f,y+h*.17f)
+                            cubicTo(w*.82f,y+h*.03f,w*.60f,y+h*.35f,w*.28f,y+h*.11f)
+                            cubicTo(w*.02f,y-h*.03f,-w*.12f,y+h*.26f,-w*.3f,y+h*.32f)
+                            close()
+                        }
+                        drawPath(p,Brush.linearGradient(listOf(shade,mid,bright,mid,shade),start=Offset(w*.15f,y-h*.12f),end=Offset(w*.73f,y+h*.25f)))
+                    }
+                }
+            }
+        }
+    }
+}
 
 // Decode a small first-frame bitmap for the frost, never for the exported media.
 // Separate image layers avoid the self-sampling Backdrop path used by earlier builds.
