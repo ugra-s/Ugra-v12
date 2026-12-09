@@ -94,6 +94,15 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.effect
+import com.kyant.backdrop.BackdropEffectScope
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.animation.core.snap
 import com.kyant.backdrop.highlight.Highlight
 import java.io.File
 
@@ -138,7 +147,7 @@ class Frontend {
         var settingsPage by remember { mutableIntStateOf(0) }
         var themePicker by remember { mutableStateOf(false) }
         val backgroundModes = listOf("Plain","Sculpted","Media")
-        var backgroundMode by remember { mutableStateOf(prefs.getString("background_v22","Sculpted")?.takeIf { it in backgroundModes } ?: "Sculpted") }
+        var backgroundMode by remember { mutableStateOf(prefs.getString("background_v23","Plain")?.takeIf { it in backgroundModes } ?: "Plain") }
         var expandedPack by remember { mutableStateOf<String?>(null) }
         var packSearchOpen by remember { mutableStateOf(false) }
         var packSearch by remember { mutableStateOf("") }
@@ -231,6 +240,25 @@ class Frontend {
         }
         val importScroll=rememberScrollState()
         val studioScroll=rememberScrollState()
+        val elasticLimit=with(LocalDensity.current){40.dp.toPx()}
+        var elasticPull by remember(tab){mutableFloatStateOf(0f)}
+        var fingerDown by remember(tab){mutableStateOf(false)}
+        val elasticY by animateFloatAsState(if(fingerDown)elasticPull else 0f,animationSpec=if(fingerDown)snap() else spring(dampingRatio=.78f,stiffness=260f),label="page elasticity")
+        val elasticConnection=remember(tab,elasticLimit){object:NestedScrollConnection {
+            override fun onPreScroll(available:Offset,source:NestedScrollSource):Offset {
+                if(source!=NestedScrollSource.UserInput || elasticPull*available.y>=0f || elasticPull==0f)return Offset.Zero
+                val consumed=if(kotlin.math.abs(available.y)>kotlin.math.abs(elasticPull)) -elasticPull else available.y
+                elasticPull+=consumed
+                return Offset(0f,consumed)
+            }
+            override fun onPostScroll(consumed:Offset,available:Offset,source:NestedScrollSource):Offset {
+                if(source!=NestedScrollSource.UserInput || !fingerDown || available.y==0f)return Offset.Zero
+                val resistance=(1f-kotlin.math.abs(elasticPull)/elasticLimit).coerceIn(.08f,1f)
+                elasticPull=(elasticPull+available.y*.42f*resistance).coerceIn(-elasticLimit,elasticLimit)
+                return Offset(0f,available.y)
+            }
+            override suspend fun onPostFling(consumed:Velocity,available:Velocity):Velocity {fingerDown=false;elasticPull=0f;return Velocity.Zero}
+        }}
         LaunchedEffect(busy,status) {
             val finished = noticeWasBusy && !busy
             noticeWasBusy = busy
@@ -275,6 +303,7 @@ class Frontend {
         }
         fun select(i:Int) { if(!transferActive&&tab!=i){if(i==3)previousMainTab=tab else previousMainTab=i;tab=i;settingsPage=0;pulse()} }
         var dragging by remember { mutableStateOf(false) }
+        var navDragFraction by remember { mutableFloatStateOf(0f) }
         val navPress=remember { MutableInteractionSource() }
         
         
@@ -295,17 +324,17 @@ class Frontend {
                     OpticalBackground(opticalMode,opticalMedia,dark,base,if(tab==0)backgroundBrush else Brush.verticalGradient(listOf(base,lower)),Modifier.fillMaxSize())
                 }
                 // In-content optical controls sample the background-only sibling above.
-                val actionGlass=if(enabled) Modifier.drawBackdrop(backdrop=controlBackdrop,shape={RoundedCornerShape(28.dp)},effects={blur(softness*.45f);lens(refractionHeight=refraction,refractionAmount=refraction*.75f,chromaticAberration=false)},highlight={Highlight(width=.12.dp)}) else Modifier
+                val actionGlass=if(enabled) Modifier.drawBackdrop(backdrop=controlBackdrop,shape={RoundedCornerShape(50)},effects={ugraOptics(refraction,softness,dispersion,dark)},highlight={Highlight(width=.01.dp)}) else Modifier
                 key(tab,if(tab==3)settingsPage else 0) {
                     Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
                     OpticalBackground(opticalMode,opticalMedia,dark,base,if(tab==0)backgroundBrush else Brush.verticalGradient(listOf(base,lower)),Modifier.matchParentSize())
-                    Column(Modifier.fillMaxSize().verticalScroll(if(tab==0)importScroll else if(tab==1)studioScroll else rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=if(tab==3)32.dp else 108.dp), verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                    Column(Modifier.fillMaxSize().pointerInput(tab){awaitPointerEventScope{while(true){val e=awaitPointerEvent(PointerEventPass.Final);val down=e.changes.any{it.pressed};if(!down&&fingerDown)elasticPull=0f;fingerDown=down}}}.nestedScroll(elasticConnection).graphicsLayer{translationY=elasticY}.verticalScroll(if(tab==0)importScroll else if(tab==1)studioScroll else rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=if(tab==3)32.dp else 108.dp), verticalArrangement=Arrangement.spacedBy(9.dp)) {
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                                 if(tab!=3) Text("U G R A",fontSize=9.sp,letterSpacing=2.sp,color=ink.copy(alpha=.62f),fontWeight=FontWeight.Medium)
                                 Text(listOf("Import","Studio","Library",if(settingsPage==1)"Glass customization" else if(settingsPage==2)"About" else if(settingsPage==3)"Theme" else "Settings")[tab],fontSize=30.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.8).sp,color=ink)
                             }
-                            if(tab!=3) Box(Modifier.size(42.dp).clip(CircleShape).then(if(enabled)Modifier.drawBackdrop(backdrop=controlBackdrop,shape={CircleShape},effects={blur(softness*.45f);lens(refractionHeight=refraction,refractionAmount=refraction*.75f,chromaticAberration=false)},highlight={Highlight(width=.04.dp)})else Modifier).clearSurface(CircleShape,dark,enabled).clip(CircleShape).clickable(onClickLabel="Settings"){select(3)},contentAlignment=Alignment.Center){NavGlyph(3,ink,20)}
+                            if(tab!=3) Box(Modifier.size(42.dp).clip(CircleShape).then(if(enabled)Modifier.drawBackdrop(backdrop=controlBackdrop,shape={CircleShape},effects={ugraOptics(refraction,softness,dispersion,dark)},highlight={Highlight(width=.01.dp)})else Modifier).clearSurface(CircleShape,dark,enabled).clip(CircleShape).clickable(onClickLabel="Settings"){select(3)},contentAlignment=Alignment.Center){NavGlyph(3,ink,20)}
                             else SmallGlassIcon(9,ink,surface,dark,enabled,"Close settings"){select(previousMainTab)}
                         }
                         
@@ -434,14 +463,14 @@ class Frontend {
                             else -> {
                                 if(settingsPage!=0) TextButton({pulse();settingsPage=0}){Text("‹  Settings")}
                                 if(settingsPage==0){
-                                    FrostGroup(surface,dark,enabled){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GIF2Sticker by Ugra",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 22 · Background experiment",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
+                                    FrostGroup(surface,dark,enabled){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GIF2Sticker by Ugra",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 23 · Optical motion",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
                                     SectionLabel("APPEARANCE")
                                     FrostGroup(surface,dark,enabled){
                                         SettingLink("Theme",14,mode){pulse();themePicker=true}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
                                         SettingSwitch("Dynamic colours",adaptive,15){pulse();adaptive=it;prefs.edit().putBoolean("adaptive",it).apply()}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
-                                        Choice("Import background",backgroundModes,backgroundModes.indexOf(backgroundMode).coerceAtLeast(0)){pulse();backgroundMode=backgroundModes[it];prefs.edit().putString("background_v22",backgroundMode).apply()}
+                                        Choice("Import background",backgroundModes,backgroundModes.indexOf(backgroundMode).coerceAtLeast(0)){pulse();backgroundMode=backgroundModes[it];prefs.edit().putString("background_v23",backgroundMode).apply()}
                                         Text("Compare the same glass over plain, sculpted and media backgrounds. AMOLED stays black.",fontSize=12.sp,color=ink.copy(alpha=.65f))
                                     }
                                     SectionLabel("LIQUID GLASS")
@@ -472,7 +501,7 @@ class Frontend {
                                 } else if(settingsPage==3){
                                     FrostGroup(surface,dark,enabled){Choice("Theme",listOf("System","Light","Dark","AMOLED"),listOf("System","Light","Dark","AMOLED").indexOf(mode).coerceAtLeast(0)){pulse();mode=listOf("System","Light","Dark","AMOLED")[it];prefs.edit().putString("mode",mode).apply()}}
                                 } else {
-                                    FrostGroup(surface,dark,enabled){Text("GIF2Sticker by Ugra · V22",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
+                                    FrostGroup(surface,dark,enabled){Text("GIF2Sticker by Ugra · V23",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
                                     SectionLabel("OPEN-SOURCE ACKNOWLEDGEMENTS")
                                     FrostGroup(surface,dark,enabled){Text("Backdrop by Kyant0 · Apache 2.0\nJetpack Compose · Apache 2.0\nFFmpeg contributors · LGPL build\nlibwebp contributors · BSD-style\nVisual inspiration: BitChord",fontSize=14.sp)}
                                 }
@@ -482,16 +511,17 @@ class Frontend {
                     }
                 }
                 }
-                val shape=RoundedCornerShape(34.dp)
+                val shape=RoundedCornerShape(50)
                 val navOrder=listOf(0,2,1)
                 val navIndex=navOrder.indexOf(tab)
-                if(tab!=3) BoxWithConstraints(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal=18.dp,vertical=10.dp).fillMaxWidth().height(64.dp).shadow(.5.dp,shape,clip=false).clip(shape).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={shape},effects={blur(softness);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.04.dp)})else Modifier.background(base,shape)).background(base.copy(alpha=if(enabled)(.08f+opacity*.18f).coerceAtMost(.25f) else .95f),shape).padding(5.dp)) {
+                if(tab!=3) BoxWithConstraints(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal=18.dp,vertical=10.dp).fillMaxWidth().height(64.dp).shadow(.5.dp,shape,clip=false).clip(shape).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={shape},effects={ugraOptics(refraction,softness,dispersion,dark)},highlight={Highlight(width=.01.dp)})else Modifier.background(base,shape)).background(base.copy(alpha=if(enabled)(.08f+opacity*.18f).coerceAtMost(.25f) else .95f),shape).padding(5.dp)) {
                     val cell=maxWidth/3
                     val arrival=transferActive&&transfer.value>.63f
-                    val slide by animateDpAsState(cell*(if(arrival)1 else navIndex.coerceAtLeast(0)).toFloat(),spring(dampingRatio=.8f,stiffness=320f),label="navigation")
-                    val pill=RoundedCornerShape(29.dp)
-                    if(navIndex>=0) Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().clip(pill).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={blur(softness/2);lens(refractionHeight=refraction,refractionAmount=refraction,chromaticAberration=dispersion)},highlight={Highlight(width=.01.dp)})else Modifier.background(surface,pill)).background(ink.copy(alpha=if(enabled).04f else .10f),pill))
-                    Row(Modifier.fillMaxSize().pointerInput(Unit){detectHorizontalDragGestures(onDragStart={dragging=true},onDragEnd={dragging=false},onDragCancel={dragging=false}){change,_->change.consume();selectNow(navOrder[(change.position.x/(size.width/3f)).toInt().coerceIn(0,2)])}}){navOrder.forEach { i ->
+                    val slide by animateDpAsState(cell*(if(dragging)navDragFraction else (if(arrival)1 else navIndex.coerceAtLeast(0)).toFloat()),if(dragging)snap() else spring(dampingRatio=.72f,stiffness=320f),label="navigation")
+                    val navStretch by animateFloatAsState(if(dragging)1.09f else 1f,spring(dampingRatio=.74f,stiffness=340f),label="lens stretch")
+                    val pill=RoundedCornerShape(50)
+                    if(navIndex>=0) Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().graphicsLayer{scaleX=navStretch;scaleY=1f-(navStretch-1f)*.45f}.clip(pill).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={ugraOptics(refraction*.75f,softness*.5f,dispersion,dark)},highlight={Highlight(width=.01.dp)})else Modifier.background(surface,pill)).background(ink.copy(alpha=if(enabled).04f else .10f),pill))
+                    Row(Modifier.fillMaxSize().pointerInput(Unit){detectHorizontalDragGestures(onDragStart={p->navDragFraction=(p.x/(size.width/3f)-.5f).coerceIn(0f,2f);dragging=true},onDragEnd={dragging=false;selectNow(navOrder[kotlin.math.round(navDragFraction).toInt().coerceIn(0,2)])},onDragCancel={dragging=false}){change,_->change.consume();navDragFraction=(change.position.x/(size.width/3f)-.5f).coerceIn(0f,2f)}}){navOrder.forEach { i ->
                         val label=when(i){0->"Import";2->"Library";else->"Studio"}
                         Column(Modifier.weight(1f).fillMaxHeight().then(if(i==2)Modifier.onGloballyPositioned{libraryCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f)}else Modifier).clip(pill).clickable(interactionSource=navPress,indication=null){select(i)},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                             Box(Modifier.graphicsLayer { if(i==2&&transferActive){val wave=kotlin.math.sin(Math.PI.toFloat()*((transfer.value-.56f)/.44f).coerceIn(0f,1f));translationY=-2.dp.toPx()*wave;scaleX=1f+.035f*wave;scaleY=scaleX} }){NavGlyph(i,ink.copy(alpha=if(tab==i||arrival&&i==2)1f else .88f),20)}
@@ -535,6 +565,64 @@ class Frontend {
     }
 }
 @Composable private fun Media(file:File?,modifier:Modifier,playing:Boolean=true){if(file==null||!file.isFile)return;key(file.absolutePath,file.lastModified()){AndroidView(factory={context->ImageView(context).apply{scaleType=ImageView.ScaleType.FIT_CENTER;try{val d=ImageDecoder.decodeDrawable(ImageDecoder.createSource(file));setImageDrawable(d);if(d is AnimatedImageDrawable){d.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE;if(playing)d.start()}}catch(_:Exception){}}},modifier=modifier.clip(RoundedCornerShape(16.dp)),update={view->(view.drawable as? AnimatedImageDrawable)?.let{if(playing&&!it.isRunning)it.start() else if(!playing&&it.isRunning)it.stop()}},onReset=null,onRelease={ (it.drawable as? AnimatedImageDrawable)?.stop();it.setImageDrawable(null) })}}
+
+// Optics Lab capsule SDF, adapted from bitmap sampling to the captured backdrop.
+private const val UGRA_OPTICS_SHADER = """
+    uniform shader content;
+    uniform float2 size;
+    uniform float2 offset;
+    uniform float depth;
+    uniform float bevel;
+    uniform float dispersion;
+    uniform float night;
+    half4 main(float2 p){
+        float2 h=size*0.5;
+        float2 q=p+offset-h;
+        float radius=max(1.0,min(h.x,h.y));
+        float axis=max(0.0,h.x-radius);
+        float2 delta=q-float2(clamp(q.x,-axis,axis),0.0);
+        float len=length(delta);
+        float dist=radius-len;
+        float2 n=delta/max(len,0.001);
+        float u=clamp(dist/max(bevel,1.0),0.0,1.0);
+        float bend=(1.0-u)*(1.0-u);
+        float2 sampleAt=p-n*depth*bend;
+        float2 ca=n*dispersion*bend;
+        float2 lo=-offset+float2(0.5);
+        float2 hi=-offset+size-float2(0.5);
+        half4 c=content.eval(clamp(sampleAt,lo,hi));
+        half r=content.eval(clamp(sampleAt-ca,lo,hi)).r;
+        half b=content.eval(clamp(sampleAt+ca,lo,hi)).b;
+        float3 rgb=float3(r,c.g,b);
+        float rim=exp(-max(dist,0.0)/1.8);
+        float shoulderPos=(dist-bevel*0.33)/max(2.0,bevel*0.28);
+        float shoulder=exp(-shoulderPos*shoulderPos);
+        float light=max(0.0,dot(n,normalize(float2(-0.65,-1.0))));
+        float shade=max(0.0,dot(n,normalize(float2(0.65,1.0))));
+        rgb+=float3((rim*0.22+shoulder*0.095)*light);
+        rgb-=float3((rim*0.13+shoulder*0.055)*shade);
+        rgb=mix(rgb,float3(0.15+0.65*(1.0-night)),0.035);
+        return half4(half3(clamp(rgb,0.0,1.0)),1.0);
+    }
+"""
+private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispersion:Boolean,dark:Boolean){
+    if(size.width<2f||size.height<2f)return
+    blur(softness.coerceIn(0f,30f)*.30f)
+    if(refraction<=0f)return
+    val ok=runCatching{
+        val bevelPx=(size.minDimension*.30f).coerceAtLeast(1f)
+        val depthPx=(refraction*.40f*density).coerceIn(0f,bevelPx*.43f)
+        val shader=obtainRuntimeShader("ugra-v23-capsule",UGRA_OPTICS_SHADER)
+        shader.setFloatUniform("size",size.width,size.height)
+        shader.setFloatUniform("offset",-padding,-padding)
+        shader.setFloatUniform("depth",depthPx)
+        shader.setFloatUniform("bevel",bevelPx)
+        shader.setFloatUniform("dispersion",if(dispersion)minOf(depthPx*.10f,1.5f*density)else 0f)
+        shader.setFloatUniform("night",if(dark)1f else 0f)
+        effect(RenderEffect.createRuntimeShaderEffect(shader,"content"))
+    }.isSuccess
+    if(!ok)lens(refractionHeight=refraction,refractionAmount=refraction*.75f,chromaticAberration=dispersion)
+}
 
 // Stationary optical test scene. The two backdrop layers use identical coordinates.
 @Composable private fun OpticalBackground(mode:String,media:File?,dark:Boolean,base:Color,brush:Brush,modifier:Modifier){
@@ -737,11 +825,11 @@ class Frontend {
 // In-content glass samples only the separate background-only backdrop, not the
 // recorded scrolling content containing these controls.
 @Composable private fun ClearBatchButton(label:String,glyph:Int,ink:Color,surface:Color,enabled:Boolean,modifier:Modifier=Modifier,glassModifier:Modifier=Modifier,liveGlass:Boolean=true,onClick:()->Unit){
-    val shape=RoundedCornerShape(28.dp)
+    val shape=RoundedCornerShape(50)
     val interaction=remember{MutableInteractionSource()}
     val pressed by interaction.collectIsPressedAsState()
-    val amount by animateFloatAsState(if(pressed).97f else 1f,spring(dampingRatio=.8f,stiffness=450f),label="batch press")
-    Row(modifier.heightIn(min=48.dp).graphicsLayer{scaleX=amount;scaleY=amount}.clip(shape).then(glassModifier).clearSurface(shape,ink.red>.5f,liveGlass).clip(shape).clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onClick=onClick).padding(horizontal=10.dp,vertical=10.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
+    val amount by animateFloatAsState(if(pressed).90f else 1f,spring(dampingRatio=.68f,stiffness=380f),label="batch press")
+    Row(modifier.heightIn(min=48.dp).graphicsLayer{scaleX=1f+(1f-amount)*.50f;scaleY=amount}.clip(shape).then(glassModifier).clearSurface(shape,ink.red>.5f,liveGlass).clip(shape).clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onClick=onClick).padding(horizontal=10.dp,vertical=10.dp),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically){
         val color=ink.copy(alpha=if(enabled)1f else .55f)
         NavGlyph(glyph,color,19);Spacer(Modifier.width(8.dp));Text(label,color=color,fontSize=14.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
     }
