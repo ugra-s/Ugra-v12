@@ -146,8 +146,8 @@ class Frontend {
         var previousMainTab by remember { mutableIntStateOf(0) }
         var settingsPage by remember { mutableIntStateOf(0) }
         var themePicker by remember { mutableStateOf(false) }
-        val backgroundModes = listOf("Plain","Media")
-        var backgroundMode by remember { mutableStateOf(prefs.getString("background_v24","Plain")?.takeIf { it in backgroundModes } ?: "Plain") }
+        val backgroundModes = listOf("Glass","Plain","Media")
+        var backgroundMode by remember { mutableStateOf(prefs.getString("background_v25","Glass")?.takeIf { it in backgroundModes } ?: "Glass") }
         var expandedPack by remember { mutableStateOf<String?>(null) }
         var packSearchOpen by remember { mutableStateOf(false) }
         var packSearch by remember { mutableStateOf("") }
@@ -203,7 +203,7 @@ class Frontend {
         // A distinct, background-only layer: in-content lenses never sample themselves.
         val controlBackdrop = rememberLayerBackdrop()
         val backgroundBrush = Brush.verticalGradient(listOf(base, if(mode=="AMOLED") base else if(dark) Color(0xff151518) else Color(0xffe9eaee)))
-        val opticalMode = if(mode=="AMOLED" || tab!=0) "Plain" else backgroundMode
+        val opticalMode = if(mode=="AMOLED") "Plain" else if(tab==0) backgroundMode else if(backgroundMode=="Glass") "Glass" else "Plain"
         val opticalMedia = current ?: files.firstOrNull()
         val importDock = tab==0 && (files.size>1 || current!=null)
         val studioDock = tab==1 && (current!=null || lastCurrent?.isFile==true || a.studioShown?.isFile==true)
@@ -336,7 +336,7 @@ class Frontend {
                     Column(Modifier.fillMaxSize().pointerInput(tab){awaitPointerEventScope{while(true){val e=awaitPointerEvent(PointerEventPass.Final);val down=e.changes.any{it.pressed};if(!down&&fingerDown)elasticPull=0f;fingerDown=down}}}.nestedScroll(elasticConnection).graphicsLayer{translationY=elasticY}.verticalScroll(if(tab==0)importScroll else if(tab==1)studioScroll else rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=if(tab==3)32.dp else if(dockVisible)224.dp else 112.dp).navigationBarsPadding(), verticalArrangement=Arrangement.spacedBy(9.dp)) {
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                                if(tab!=3) Text("U G R A",fontSize=9.sp,letterSpacing=2.sp,color=ink.copy(alpha=.62f),fontWeight=FontWeight.Medium)
+                                if(tab!=3) Text("G I F P E E L",fontSize=9.sp,letterSpacing=2.sp,color=ink.copy(alpha=.62f),fontWeight=FontWeight.Medium)
                                 Text(listOf("Import","Studio","Library",if(settingsPage==1)"Glass customization" else if(settingsPage==2)"About" else if(settingsPage==3)"Theme" else "Settings")[tab],fontSize=30.sp,fontWeight=FontWeight.SemiBold,letterSpacing=(-.8).sp,color=ink)
                             }
                             if(tab!=3) Box(Modifier.size(42.dp).clip(CircleShape).then(if(enabled)Modifier.drawBackdrop(backdrop=controlBackdrop,shape={CircleShape},effects={ugraOptics(refraction,softness,dispersion,dark)},highlight={Highlight(width=.01.dp)})else Modifier).clearSurface(CircleShape,dark,enabled).clip(CircleShape).clickable(onClickLabel="Settings"){select(3)},contentAlignment=Alignment.Center){NavGlyph(3,ink,20)}
@@ -456,15 +456,15 @@ class Frontend {
                             else -> {
                                 if(settingsPage!=0) TextButton({pulse();settingsPage=0}){Text("‹  Settings")}
                                 if(settingsPage==0){
-                                    FrostGroup(surface,dark,enabled){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GIF2Sticker by Ugra",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 24 · Layered glass",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
+                                    FrostGroup(surface,dark,enabled){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GifPeel",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 25 · Refined glass",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
                                     SectionLabel("APPEARANCE")
                                     FrostGroup(surface,dark,enabled){
                                         SettingLink("Theme",14,mode){pulse();themePicker=true}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
                                         SettingSwitch("Dynamic colours",adaptive,15){pulse();adaptive=it;prefs.edit().putBoolean("adaptive",it).apply()}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
-                                        Choice("Import background",backgroundModes,backgroundModes.indexOf(backgroundMode).coerceAtLeast(0)){pulse();backgroundMode=backgroundModes[it];prefs.edit().putString("background_v24",backgroundMode).apply()}
-                                        Text("Neutral background by default. Media uses a still frame. AMOLED stays black.",fontSize=12.sp,color=ink.copy(alpha=.65f))
+                                        Choice("Import background",backgroundModes,backgroundModes.indexOf(backgroundMode).coerceAtLeast(0)){pulse();backgroundMode=backgroundModes[it];prefs.edit().putString("background_v25",backgroundMode).apply()}
+                                        Text("Glass adds subtle depth. Media uses a still frame. AMOLED stays black.",fontSize=12.sp,color=ink.copy(alpha=.65f))
                                     }
                                     SectionLabel("LIQUID GLASS")
                                     FrostGroup(surface,dark,enabled){
@@ -494,7 +494,7 @@ class Frontend {
                                 } else if(settingsPage==3){
                                     FrostGroup(surface,dark,enabled){Choice("Theme",listOf("System","Light","Dark","AMOLED"),listOf("System","Light","Dark","AMOLED").indexOf(mode).coerceAtLeast(0)){pulse();mode=listOf("System","Light","Dark","AMOLED")[it];prefs.edit().putString("mode",mode).apply()}}
                                 } else {
-                                    FrostGroup(surface,dark,enabled){Text("GIF2Sticker by Ugra · V24",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
+                                    FrostGroup(surface,dark,enabled){Text("GifPeel · V25",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
                                     SectionLabel("OPEN-SOURCE ACKNOWLEDGEMENTS")
                                     FrostGroup(surface,dark,enabled){Text("Backdrop by Kyant0 · Apache 2.0\nJetpack Compose · Apache 2.0\nFFmpeg contributors · LGPL build\nlibwebp contributors · BSD-style\nVisual inspiration: BitChord",fontSize=14.sp)}
                                 }
@@ -530,7 +530,7 @@ class Frontend {
                     val cell=maxWidth/3
                     val arrival=transferActive&&transfer.value>.63f
                     val slide by animateDpAsState(cell*(if(dragging)navDragFraction else (if(arrival)1 else navIndex.coerceAtLeast(0)).toFloat()),if(dragging)snap() else spring(dampingRatio=.72f,stiffness=320f),label="navigation")
-                    val navStretch by animateFloatAsState(if(dragging)1.15f else 1f,spring(dampingRatio=.74f,stiffness=340f),label="lens stretch")
+                    val navStretch by animateFloatAsState(if(dragging)1.18f else 1f,spring(dampingRatio=.74f,stiffness=340f),label="lens stretch")
                     val pill=RoundedCornerShape(50)
                     if(navIndex>=0) Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().graphicsLayer{scaleX=navStretch;scaleY=1f-(navStretch-1f)*.45f}.clip(pill).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={ugraOptics(refraction*.75f,softness*.5f,dispersion,dark)},highlight={Highlight(width=.01.dp)})else Modifier.background(surface,pill)).background(ink.copy(alpha=if(enabled).015f else .10f),pill))
                     Row(Modifier.fillMaxSize().pointerInput(Unit){detectHorizontalDragGestures(onDragStart={p->navDragFraction=(p.x/(size.width/3f)-.5f).coerceIn(0f,2f);dragging=true},onDragEnd={dragging=false;selectNow(navOrder[kotlin.math.round(navDragFraction).toInt().coerceIn(0,2)])},onDragCancel={dragging=false}){change,_->change.consume();navDragFraction=(change.position.x/(size.width/3f)-.5f).coerceIn(0f,2f)}}){navOrder.forEach { i ->
@@ -647,9 +647,9 @@ private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispe
                 val w=size.width
                 val h=size.height
                 if(w>0f && h>0f){
-                    val bright=if(dark)Color(0xff303039)else Color(0xfffafafd)
-                    val mid=if(dark)Color(0xff1d1e25)else Color(0xffd2d4dc)
-                    val shade=if(dark)Color(0xff101116)else Color(0xffb8bbc6)
+                    val bright=if(dark)Color(0xff26303d)else Color(0xfffafafd)
+                    val mid=if(dark)Color(0xff191f29)else Color(0xffe2e6ed)
+                    val shade=if(dark)Color(0xff101419)else Color(0xffd4dbe5)
                     for(i in 0..2){
                         val y=h*(.18f+i*.32f)
                         val p=Path().apply{
