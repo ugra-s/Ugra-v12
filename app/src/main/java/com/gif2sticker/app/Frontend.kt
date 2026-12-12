@@ -171,6 +171,7 @@ class Frontend {
         var canvas by remember { mutableIntStateOf(0) }
         var quality by remember { mutableIntStateOf(0) }
         var caption by remember { mutableStateOf("") }
+        var includeSound by remember { mutableStateOf(false) }
         var reverse by remember { mutableStateOf(false) }
         var naming by remember { mutableStateOf(false) }
         var namedPack by remember { mutableStateOf<File?>(null) }
@@ -418,6 +419,8 @@ class Frontend {
                                         else -> SoftField(caption,{caption=it.take(80)},"Add a caption",ink.copy(alpha=.06f),ink)
                                     }
                                 }
+                                Text("Tap Preview edits to apply crop and caption to the rendered preview.",fontSize=12.sp)
+                                FrostGroup(surface,dark,enabled){SettingSwitch("Keep original video sound",includeSound,13){pulse();includeSound=it};Text("Sound plays when tapped in WhatsApp. Requires a video with audio.",fontSize=12.sp)}
                                 FrostGroup(surface,dark,enabled){Choice("Export quality",listOf("High","Standard","Small"),quality){pulse();quality=it}}
                                 }
 
@@ -515,12 +518,12 @@ class Frontend {
                             scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press
                         },dockGlass,enabled){pulse();pendingBatch=true;if(multi)a.batch(true) else a.sticker()}
                     }else if(studioDock){
-                        fun editDock(action:Int){a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,action)}
+                        fun editDock(action:Int){a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,action,includeSound)}
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.weight(1f),dockGlass,enabled){pulse();playing=true;editDock(0)}
                             ClearBatchButton("Save GIF",0,ink,surface,original&&!busy&&!transferActive,Modifier.weight(1f),dockGlass,enabled){pulse();editDock(1)}
                         }
-                        ClearBatchButton("Create sticker",4,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(.76f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f},dockGlass,enabled){pulse();studioTransfer=true;editDock(2)}
+                        ClearBatchButton(if(includeSound)"Create sound sticker" else "Create sticker",4,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(.76f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f},dockGlass,enabled){pulse();studioTransfer=true;editDock(2)}
                     }
                 }
                 val shape=RoundedCornerShape(50)
