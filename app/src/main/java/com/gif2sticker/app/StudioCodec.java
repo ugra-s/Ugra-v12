@@ -11,9 +11,9 @@ final class StudioCodec {
   File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libgifffmpeg.so"), overlay=new File(c.getCacheDir(),"studio-caption.png"), log=new File(c.getCacheDir(),"studio.log");
   ArrayList<String> cmd=new ArrayList<>(Arrays.asList(bin.getAbsolutePath(),"-hide_banner","-nostdin","-loglevel","error","-y","-filter_complex_threads","1","-protocol_whitelist","file,pipe","-i",source.getAbsolutePath()));
   boolean hasText=!text.trim().isEmpty();if(hasText){caption(overlay,text);Collections.addAll(cmd,"-i",overlay.getAbsolutePath());}
-  String cropFilter=crop==1?",crop=min(iw\\,ih):min(iw\\,ih)":crop==2?",crop=trunc(iw/2.4)*2:trunc(ih/2.4)*2":"";
+  String cropFilter=crop==1?",crop=2*trunc(min(iw\\,ih)/2):2*trunc(min(iw\\,ih)/2)":crop==2?",crop=2*trunc(min(iw\\,ih)*0.4):2*trunc(min(iw\\,ih)*0.4)":"";
   String bg=canvas==0?"black@0":canvas==1?"black":"white";
-  String graph="[0:v]trim=start="+num(start)+":duration="+num(length)+",setpts=PTS-STARTPTS,fps=12"+cropFilter+",scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color="+bg+(reverse?",reverse":"")+",setpts=(PTS-STARTPTS)/"+num(speed)+",fps=10[base];";
+  String graph="[0:v]trim=start="+num(start)+":duration="+num(length)+",setpts=PTS-STARTPTS,fps=12"+cropFilter+",scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color="+bg+(reverse?",reverse":"")+",setpts=(PTS-STARTPTS)/"+num(speed)+",fps=10[base];";
   graph+=hasText?"[base][1:v]overlay=0:0:format=auto:repeatlast=1[edited];":"[base]null[edited];";
   graph+="[edited]split[a][b];[a]palettegen=reserve_transparent=1[p];[b][p]paletteuse=alpha_threshold=128[out]";
   Collections.addAll(cmd,"-filter_complex",graph,"-map","[out]","-an","-t","9.8","-loop","0",dest.getAbsolutePath());dest.delete();

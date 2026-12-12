@@ -122,8 +122,8 @@ class Frontend {
         var copiedLink by remember { mutableStateOf<String?>(null) }
         var dismissedClip by remember { mutableStateOf("") }
         var transferActive by remember { mutableStateOf(false) }
-        var notice by remember { mutableStateOf<String?>(null) }
-        var noticeWasBusy by remember { mutableStateOf(busy) }
+        val completedJob = a.completedJob
+        var seenJob by remember { mutableIntStateOf(completedJob) }
         var linkFocused by remember { mutableStateOf(false) }
         val transfer = remember { Animatable(0f) }
         val waterShader = remember { runCatching { RuntimeShader(WATER_TRANSFER_SHADER) }.getOrNull() }
@@ -156,6 +156,9 @@ class Frontend {
         var tool by remember { mutableIntStateOf(0) }
         var link by remember { mutableStateOf(initial) }
         var mode by remember { mutableStateOf(prefs.getString("mode","Dark") ?: "Dark") }
+        var rippleEnabled by remember { mutableStateOf(prefs.getBoolean("ripple_enabled",true)) }
+        var rippleSeconds by remember { mutableFloatStateOf(prefs.getFloat("ripple_seconds",1.9f).coerceIn(.6f,2.8f)) }
+        var rippleStrength by remember { mutableFloatStateOf(prefs.getFloat("ripple_strength",1f).coerceIn(.5f,1.5f)) }
         var refraction by remember { mutableFloatStateOf(prefs.getFloat("refraction",22f)) }
         var softness by remember { mutableFloatStateOf(prefs.getFloat("blur",8f)) }
         var enabled by remember { mutableStateOf(prefs.getBoolean("enabled",true)) }
@@ -175,6 +178,8 @@ class Frontend {
         val sourceHasSound by produceState(false,soundSource?.absolutePath,soundSource?.lastModified()){value=false;if(soundSource!=null)value=withContext(Dispatchers.IO){MainActivity.hasAudio(soundSource)}}
         var includeSound by remember(soundSource?.absolutePath,soundSource?.lastModified()) { mutableStateOf(true) }
         var reverse by remember { mutableStateOf(false) }
+        var previewRequest by remember { mutableStateOf("") }
+        val editSignature=listOf(a.current.absolutePath,a.current.lastModified(),start,length,speed,crop,canvas,caption,reverse).joinToString("|")
         var naming by remember { mutableStateOf(false) }
         var namedPack by remember { mutableStateOf<File?>(null) }
         var name by remember { mutableStateOf("") }
@@ -265,21 +270,11 @@ class Frontend {
             }
             override suspend fun onPostFling(consumed:Velocity,available:Velocity):Velocity {fingerDown=false;elasticPull=0f;return Velocity.Zero}
         }}
-        LaunchedEffect(busy,status) {
-            val finished = noticeWasBusy && !busy
-            noticeWasBusy = busy
-            if(busy) notice=null
-            if(finished && status!="Ready") {
-                notice=status.replace("1 animations","1 animation").replace("1 previews","1 preview")
-                delay(4800)
-                notice=null
-            }
-        }
-        var wasBusy by remember { mutableStateOf(busy) }
-        LaunchedEffect(busy,status) {
-            val finished=wasBusy&&!busy
-            wasBusy=busy
-            if(finished){
+        LaunchedEffect(completedJob) {
+            if(completedJob!=seenJob){
+                seenJob=completedJob
+                val isStickerSave=status=="Sticker saved to pack" || status=="Edited sticker saved" || Regex("^\\d+ stickers created").containsMatchIn(status)
+                if(!isStickerSave && status!="Edited preview ready") android.widget.Toast.makeText(a,status,if(status.startsWith("Error"))android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT).show()
                 if(pendingBatch || studioTransfer){
                     val fromStudio=studioTransfer
                     pendingBatch=false;studioTransfer=false
@@ -295,11 +290,11 @@ class Frontend {
                         if(tab!=sourceTab)return@LaunchedEffect
                         val start=sourceCenter-rootOrigin
                         val end=libraryCenter-rootOrigin
-                        if(sourceVisible&&start.x.isFinite()&&start.y.isFinite()&&end.x.isFinite()&&end.y.isFinite()&&end.y>start.y+8f){
+                        if(rippleEnabled&&enabled&&waterShader!=null&&sourceVisible&&start.x.isFinite()&&start.y.isFinite()&&end.x.isFinite()&&end.y.isFinite()&&end.y>start.y+8f){
                             transferStart=start;transferEnd=end
                             transfer.snapTo(0f)
                             transferActive=true
-                            try { transfer.animateTo(1f,tween(durationMillis=1900,easing=LinearEasing));tab=2;previousMainTab=2 }
+                            try { transfer.animateTo(1f,tween(durationMillis=(rippleSeconds*1000).toInt(),easing=LinearEasing));tab=2;previousMainTab=2 }
                             finally { transferActive=false }
                         } else {tab=2;previousMainTab=2}
                         pulse(if(status.contains("failed",true))3 else 2)
@@ -319,6 +314,7 @@ class Frontend {
             Box(Modifier.fillMaxSize().onGloballyPositioned { rootOrigin=it.positionInRoot() }.graphicsLayer {
                 renderEffect=if(transferActive&&enabled&&waterShader!=null) runCatching {
                     waterShader.setFloatUniform("progress",transfer.value)
+                    waterShader.setFloatUniform("intensity",rippleStrength)
                     waterShader.setFloatUniform("origin",transferStart.x,transferStart.y)
                     waterShader.setFloatUniform("destination",transferEnd.x,transferEnd.y)
                     waterShader.setFloatUniform("pixelScale",density)
@@ -386,7 +382,8 @@ class Frontend {
                                 }
                             }
                             1 -> {
-                                val shown = remember(rev){a.studioShown?.takeIf{it.isFile}?:current?:lastCurrent?.takeIf{it.isFile}}
+                                val rendered = a.studioShown?.takeIf{it.isFile && !busy && status=="Edited preview ready" && previewRequest==editSignature}
+                                val shown = rendered ?: current ?: lastCurrent?.takeIf{it.isFile}
                                 val raw = a.current?.takeIf{it.isFile}
                                 val info by produceState(StudioFrames(0f,emptyList()),raw?.absolutePath,raw?.lastModified(),current?.absolutePath,current?.lastModified()) {
                                     value=StudioFrames(0f,emptyList())
@@ -403,7 +400,10 @@ class Frontend {
                                     Box(Modifier.fillMaxWidth().height(240.dp).clip(previewShape).background(ink.copy(alpha=.06f)),contentAlignment=Alignment.Center){
                                         FrostBitmap(shown,Modifier.matchParentSize().composeBlur(22.dp))
                                         Box(Modifier.matchParentSize().background(surface.copy(alpha=.24f)))
-                                        Media(shown,Modifier.fillMaxSize(),playing)
+                                        Box(Modifier.size(240.dp).clip(RoundedCornerShape(12.dp)).background(if(rendered!=null||canvas==0)Color.Transparent else if(canvas==1)Color.Black else Color.White),contentAlignment=Alignment.Center){
+                                            if(rendered!=null) Media(rendered,Modifier.fillMaxSize(),playing)
+                                            else {Media(shown,Modifier.fillMaxSize(),playing,crop);if(caption.isNotBlank())Text(caption,Modifier.align(Alignment.BottomCenter).padding(horizontal=7.dp,vertical=12.dp),color=Color.White,fontWeight=FontWeight.Bold,fontSize=18.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis,style=LocalTextStyle.current.copy(shadow=androidx.compose.ui.graphics.Shadow(Color.Black,Offset(1f,2f),4f)))}
+                                        }
                                         Box(Modifier.align(Alignment.BottomStart).padding(10.dp).size(40.dp).background(Color.Black.copy(alpha=.48f),CircleShape).clip(CircleShape).clickable(onClickLabel=if(playing)"Pause preview" else "Play preview"){pulse();playing=!playing},contentAlignment=Alignment.Center){NavGlyph(if(playing)11 else 10,Color.White,18)}
                                         if(duration>0f)Text("${"%.1f".format(duration)} s source",Modifier.align(Alignment.BottomEnd).padding(10.dp).background(Color.Black.copy(alpha=.48f),RoundedCornerShape(14.dp)).padding(horizontal=9.dp,vertical=5.dp),color=Color.White,fontSize=11.sp)
                                     }
@@ -416,13 +416,13 @@ class Frontend {
                                 FrostGroup(surface,dark,enabled){
                                     when(tool){
                                         0->{Text("Start · ${"%.1f".format(start)} s",fontSize=13.sp);UgraSlider(start,{if((start*10).toInt()!=(it*10).toInt())pulse();setStart(it)},valueRange=0f..maxStart.coerceAtLeast(.001f));Text("Length · ${"%.1f".format(length)} s",fontSize=13.sp);UgraSlider(length,{if((length*10).toInt()!=(it*10).toInt())pulse();setLength(it)},valueRange=.3f..maxLength.coerceAtLeast(.301f))}
-                                        1->{Choice("Framing",listOf("Fit","Square","Zoom"),crop){pulse();crop=it};Choice("Canvas",listOf("Clear","Black","White"),canvas){pulse();canvas=it}}
+                                        1->{Choice("Framing",listOf("Fit","Square","Zoom"),crop){if(!busy){pulse();crop=it}};Choice("Canvas",listOf("Clear","Black","White"),canvas){pulse();canvas=it}}
                                         2->{Choice("Speed",listOf("1×","0.5×","1.5×","2×"),speed){pulse();speed=it};SettingSwitch("Reverse animation",reverse,13){pulse();reverse=it}}
                                         else -> SoftField(caption,{caption=it.take(80)},"Add a caption",ink.copy(alpha=.06f),ink)
                                     }
                                 }
                                 if(sourceHasSound)FrostGroup(surface,dark,enabled){SettingSwitch("Keep original sound",includeSound,13){pulse();includeSound=it}} else Text("No audio track in source",fontSize=12.sp,color=ink.copy(alpha=.65f))
-                                ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();playing=true;a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,0,includeSound&&sourceHasSound)}
+                                ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();playing=true;previewRequest=editSignature;a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,0,includeSound&&sourceHasSound)}
                                 }
 
                             }
@@ -460,7 +460,7 @@ class Frontend {
                             else -> {
                                 if(settingsPage!=0) TextButton({pulse();settingsPage=0}){Text("‹  Settings")}
                                 if(settingsPage==0){
-                                    FrostGroup(surface,dark,enabled){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GifPeel",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 25 · Refined glass",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
+                                    FrostGroup(surface,dark,enabled){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GifPeel",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 28 · Studio fixes",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
                                     SectionLabel("APPEARANCE")
                                     FrostGroup(surface,dark,enabled){
                                         SettingLink("Theme",14,mode){pulse();themePicker=true}
@@ -478,7 +478,8 @@ class Frontend {
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
                                         SettingSwitch("Chromatic dispersion",dispersion,18){pulse();dispersion=it;prefs.edit().putBoolean("dispersion_v16",it).apply()}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
-                                        Row(Modifier.fillMaxWidth().heightIn(min=42.dp),verticalAlignment=Alignment.CenterVertically){NavGlyph(18,ink,19);Spacer(Modifier.width(10.dp));Text("Water ripple",Modifier.weight(1f),fontSize=14.sp);Text("1.9 s",fontSize=12.sp,color=ink.copy(alpha=.65f))}
+                                        SettingSwitch("Water ripple",rippleEnabled,18){pulse();rippleEnabled=it;prefs.edit().putBoolean("ripple_enabled",it).apply()}
+                                        if(rippleEnabled){Text("Duration · ${"%.1f".format(rippleSeconds)} s",fontSize=13.sp);UgraSlider(rippleSeconds,{rippleSeconds=it;prefs.edit().putFloat("ripple_seconds",it).apply()},valueRange=.6f..2.8f);Text("Intensity · ${(rippleStrength*100).toInt()}%",fontSize=13.sp);UgraSlider(rippleStrength,{rippleStrength=it;prefs.edit().putFloat("ripple_strength",it).apply()},valueRange=.5f..1.5f)}
                                     }
                                     SectionLabel("INTERACTION")
                                     FrostGroup(surface,dark,enabled){
@@ -540,11 +541,6 @@ class Frontend {
                         }
                     }}
                 }
-                AnimatedVisibility(visible=notice!=null&&!busy&&!transferActive,modifier=Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom=if(dockVisible)216.dp else 86.dp,start=20.dp,end=20.dp),enter=fadeIn(),exit=fadeOut()) {
-                    Box(Modifier.shadow(3.dp,RoundedCornerShape(22.dp),clip=false).background(surface.copy(alpha=.96f),RoundedCornerShape(22.dp)).padding(horizontal=16.dp,vertical=10.dp)){
-                        Text(notice.orEmpty(),fontSize=12.sp,color=ink,fontWeight=FontWeight.Medium)
-                    }
-                }
                 if(transferActive) Box(Modifier.matchParentSize().pointerInput(Unit){awaitPointerEventScope{while(true){awaitPointerEvent().changes.forEach{it.consume()}}}})
             }
             if(previewIndex!=null && tab==0 && !transferActive){
@@ -573,7 +569,7 @@ class Frontend {
         options.forEachIndexed{i,s->Box(Modifier.weight(1f).clip(RoundedCornerShape(21.dp)).then(if(i==selected)Modifier.clearSurface(RoundedCornerShape(21.dp),ink.red>.5f,true).background(ink.copy(alpha=.065f),RoundedCornerShape(21.dp)) else Modifier).selectable(selected==i,onClick={onSelect(i)},role=Role.RadioButton).padding(vertical=10.dp),contentAlignment=Alignment.Center){Text(s,fontSize=11.sp,fontWeight=if(i==selected)FontWeight.SemiBold else FontWeight.Normal,maxLines=1)}}
     }
 }
-@Composable private fun Media(file:File?,modifier:Modifier,playing:Boolean=true){if(file==null||!file.isFile)return;key(file.absolutePath,file.lastModified()){AndroidView(factory={context->ImageView(context).apply{scaleType=ImageView.ScaleType.FIT_CENTER;try{val d=ImageDecoder.decodeDrawable(ImageDecoder.createSource(file));setImageDrawable(d);if(d is AnimatedImageDrawable){d.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE;if(playing)d.start()}}catch(_:Exception){}}},modifier=modifier.clip(RoundedCornerShape(16.dp)),update={view->(view.drawable as? AnimatedImageDrawable)?.let{if(playing&&!it.isRunning)it.start() else if(!playing&&it.isRunning)it.stop()}},onReset=null,onRelease={ (it.drawable as? AnimatedImageDrawable)?.stop();it.setImageDrawable(null) })}}
+@Composable private fun Media(file:File?,modifier:Modifier,playing:Boolean=true,framing:Int=0){if(file==null||!file.isFile)return;key(file.absolutePath,file.lastModified()){AndroidView(factory={context->ImageView(context).apply{scaleType=if(framing==0)ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP;try{val d=ImageDecoder.decodeDrawable(ImageDecoder.createSource(file));setImageDrawable(d);if(d is AnimatedImageDrawable){d.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE;if(playing)d.start()}}catch(_:Exception){}}},modifier=modifier.clip(RoundedCornerShape(16.dp)),update={view->view.scaleType=if(framing==0)ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP;view.scaleX=if(framing==2)1.25f else 1f;view.scaleY=if(framing==2)1.25f else 1f;(view.drawable as? AnimatedImageDrawable)?.let{if(playing&&!it.isRunning)it.start() else if(!playing&&it.isRunning)it.stop()}},onReset=null,onRelease={ (it.drawable as? AnimatedImageDrawable)?.stop();it.setImageDrawable(null) })}}
 
 // Optics Lab capsule SDF, adapted from bitmap sampling to the captured backdrop.
 private const val UGRA_OPTICS_SHADER = """
@@ -850,6 +846,7 @@ private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispe
 private const val WATER_TRANSFER_SHADER = """
     uniform shader content;
     uniform float progress;
+    uniform float intensity;
     uniform float2 origin;
     uniform float2 destination;
     uniform float2 resolution;
@@ -876,11 +873,11 @@ private const val WATER_TRANSFER_SHADER = """
         float wave = sin(d*0.225)*env;
         float gate = smoothstep(-10.0*unit, 0.0, along) * (1.0-smoothstep(len, len+26.0*unit, along));
         float2 displacement = (side * lateralPx * (neck*0.28 + wave*0.09) + axis * unit * (wave*21.0 + yn*neck*10.0)) * gate;
-        float2 samplePos = clamp(p + displacement, float2(0.0), max(resolution-float2(1.0),float2(0.0)));
+        float2 samplePos = clamp(p + displacement * intensity, float2(0.0), max(resolution-float2(1.0),float2(0.0)));
         half4 sampled = content.eval(samplePos);
         // The slope of the refractive wave is faintly visible even on a uniform background.
         // No painted contour or coloured overlay.
-        half sheen = half(cos(d*0.225)*env*gate*0.030);
+        half sheen = half(cos(d*0.225)*env*gate*0.030*intensity);
         return half4(clamp(sampled.rgb+half3(sheen)*sampled.a,half3(0.0),half3(sampled.a)),sampled.a);
     }
 """

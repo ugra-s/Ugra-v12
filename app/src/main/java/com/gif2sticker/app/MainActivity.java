@@ -2,14 +2,14 @@ package com.gif2sticker.app;
 import android.app.*;import android.content.*;import android.graphics.*;import android.graphics.drawable.*;import android.net.Uri;import android.os.*;import android.provider.MediaStore;import android.view.*;import android.widget.*;import org.json.*;import java.io.*;import java.net.*;import java.util.concurrent.*;import java.util.regex.*;
 public class MainActivity extends androidx.activity.ComponentActivity {
  final Frontend frontend=new Frontend();
- File current, animation, sessionDir, studioShown; String targetPackId=""; int selectedMedia=-1; boolean busy=false; String message="Ready"; final ExecutorService worker=Executors.newSingleThreadExecutor();
+ File current, animation, sessionDir, studioShown; String targetPackId=""; int selectedMedia=-1; boolean busy=false; int completedJob=0; String message="Ready"; final ExecutorService worker=Executors.newSingleThreadExecutor();
  final java.util.ArrayList<java.util.LinkedHashSet<String>> mediaItems=new java.util.ArrayList<>();
  final java.util.ArrayList<Boolean> videoItems=new java.util.ArrayList<>();
  public void onCreate(Bundle b){super.onCreate(b);targetPackId=getPreferences(0).getString("targetPack","");current=new File(getCacheDir(),"current.mp4");animation=new File(getCacheDir(),"preview.gif");frontend.mount(this,getIntent().getStringExtra(Intent.EXTRA_TEXT));}
  void publish(){frontend.update(this);}
  void progress(String msg){runOnUiThread(()->{message=msg;publish();});}
  interface Job{String run()throws Exception;}
- void run(String msg,Job job,Runnable done){if(busy)return;busy=true;message=msg;publish();worker.execute(()->{try{String result=job.run();runOnUiThread(()->{busy=false;message=result;if(done!=null)done.run();publish();});}catch(Exception e){runOnUiThread(()->{busy=false;message="Error: "+e.getMessage();publish();});}});}
+ void run(String msg,Job job,Runnable done){if(busy)return;busy=true;message=msg;publish();worker.execute(()->{try{String result=job.run();runOnUiThread(()->{busy=false;message=result;if(done!=null)done.run();completedJob++;publish();});}catch(Exception e){runOnUiThread(()->{busy=false;message="Error: "+e.getMessage();completedJob++;publish();});}});}
  void withVideo(String msg,Job job){if(busy)return;if(!current.isFile()){message="Fetch or import an animation first";publish();return;}run(msg,job,null);}
  void fetchPost(String url){if(busy)return;mediaItems.clear();videoItems.clear();selectedMedia=-1;studioShown=null;run("Fetching animations…",()->{newSession();fetch(url);prepareAnimation();int thumbs=0;for(int i=0;i<mediaItems.size();i++){progress("Preparing thumbnail "+(i+1)+" / "+mediaItems.size());try{makeThumb(i);thumbs++;}catch(Exception ignored){}}return mediaItems.size()+" animations · "+thumbs+" previews ready";},null);}
  void chooseMedia(int i){if(busy||i<0||i>=mediaItems.size())return;studioShown=null;run("Loading animation…",()->{downloadMedia(i);if(!animation.isFile())prepareAnimation();return "Animation "+(i+1)+" ready";},null);}
