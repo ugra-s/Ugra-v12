@@ -136,9 +136,9 @@ class Frontend {
         var lastFiles by remember { mutableStateOf<List<File>>(emptyList()) }
         var lastCurrent by remember { mutableStateOf<File?>(null) }
         var lastOriginal by remember { mutableStateOf(false) }
-        val files = remember(rev,pendingBatch) { if(busy) { if(pendingBatch||status.startsWith("Loading animation")||status.startsWith("Saving")) lastFiles else emptyList() } else (0 until a.mediaItems.size).map { a.mediaFile(it,"_thumb.gif") } }
-        val current = remember(rev,pendingBatch) { if(busy) { if(pendingBatch||status.startsWith("Loading animation")||status.startsWith("Saving")) lastCurrent else null } else a.animation.takeIf { it.isFile } }
-        val original = remember(rev,pendingBatch) { if(busy) (pendingBatch||status.startsWith("Loading animation")||status.startsWith("Saving"))&&lastOriginal else a.current.isFile }
+        val files = remember(rev,pendingBatch) { if(busy) { if(pendingBatch||status.startsWith("Loading animation")||status.startsWith("Saving")||status.startsWith("Rendering studio edits")) lastFiles else emptyList() } else (0 until a.mediaItems.size).map { a.mediaFile(it,"_thumb.gif") } }
+        val current = remember(rev,pendingBatch) { if(busy) { if(pendingBatch||status.startsWith("Loading animation")||status.startsWith("Saving")||status.startsWith("Rendering studio edits")) lastCurrent else null } else a.animation.takeIf { it.isFile } }
+        val original = remember(rev,pendingBatch) { if(busy) (pendingBatch||status.startsWith("Loading animation")||status.startsWith("Saving")||status.startsWith("Rendering studio edits"))&&lastOriginal else a.current.isFile }
         SideEffect { if(!busy){lastFiles=files;lastCurrent=current;lastOriginal=original} }
         val packs = remember(rev) { if(busy) emptyList() else StickerProvider.packs(a).toList() }
         val prefs = remember { a.getSharedPreferences("glass", Context.MODE_PRIVATE) }
@@ -169,7 +169,7 @@ class Frontend {
         var speed by remember { mutableIntStateOf(0) }
         var crop by remember { mutableIntStateOf(0) }
         var canvas by remember { mutableIntStateOf(0) }
-        var quality by remember { mutableIntStateOf(0) }
+        val quality = 0 // Automatic highest quality within WhatsApp size limits.
         var caption by remember { mutableStateOf("") }
         var includeSound by remember { mutableStateOf(false) }
         var reverse by remember { mutableStateOf(false) }
@@ -334,7 +334,7 @@ class Frontend {
                 key(tab,if(tab==3)settingsPage else 0) {
                     Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
                     OpticalBackground(opticalMode,opticalMedia,dark,base,if(tab==0)backgroundBrush else Brush.verticalGradient(listOf(base,lower)),Modifier.matchParentSize())
-                    Column(Modifier.fillMaxSize().pointerInput(tab){awaitPointerEventScope{while(true){val e=awaitPointerEvent(PointerEventPass.Final);val down=e.changes.any{it.pressed};if(!down&&fingerDown)elasticPull=0f;fingerDown=down}}}.nestedScroll(elasticConnection).graphicsLayer{translationY=elasticY}.verticalScroll(if(tab==0)importScroll else if(tab==1)studioScroll else rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=if(tab==3)32.dp else if(dockVisible)224.dp else 112.dp).navigationBarsPadding(), verticalArrangement=Arrangement.spacedBy(9.dp)) {
+                    Column(Modifier.fillMaxSize().pointerInput(tab){awaitPointerEventScope{while(true){val e=awaitPointerEvent(PointerEventPass.Final);val down=e.changes.any{it.pressed};if(!down&&fingerDown)elasticPull=0f;fingerDown=down}}}.nestedScroll(elasticConnection).graphicsLayer{translationY=elasticY}.verticalScroll(if(tab==0)importScroll else if(tab==1)studioScroll else rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=if(tab==3)32.dp else if(dockVisible)208.dp else 112.dp).navigationBarsPadding(), verticalArrangement=Arrangement.spacedBy(9.dp)) {
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                                 if(tab!=3) Text("G I F P E E L",fontSize=9.sp,letterSpacing=2.sp,color=ink.copy(alpha=.62f),fontWeight=FontWeight.Medium)
@@ -419,9 +419,8 @@ class Frontend {
                                         else -> SoftField(caption,{caption=it.take(80)},"Add a caption",ink.copy(alpha=.06f),ink)
                                     }
                                 }
-                                Text("Tap Preview edits to apply crop and caption to the rendered preview.",fontSize=12.sp)
-                                FrostGroup(surface,dark,enabled){SettingSwitch("Keep original video sound",includeSound,13){pulse();includeSound=it};Text("Sound plays when tapped in WhatsApp. Requires a video with audio.",fontSize=12.sp)}
-                                FrostGroup(surface,dark,enabled){Choice("Export quality",listOf("High","Standard","Small"),quality){pulse();quality=it}}
+                                FrostGroup(surface,dark,enabled){SettingSwitch("Keep original sound",includeSound,13){pulse();includeSound=it}}
+                                ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();playing=true;a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,0,includeSound)}
                                 }
 
                             }
@@ -508,22 +507,17 @@ class Frontend {
                 }
                 }
                 // Fixed controls over moving content: bottom inset matches the navigation.
-                if(dockVisible) Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom=96.dp,start=20.dp,end=20.dp).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
+                if(dockVisible) Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom=148.dp,start=20.dp,end=20.dp).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
                     if(importDock){
                         val multi=files.size>1
-                        ClearBatchButton(if(multi)"Save all" else "Save GIF",0,ink,surface,!busy&&!transferActive&&(multi||original),Modifier.widthIn(max=280.dp).fillMaxWidth(.68f),dockGlass,enabled){pulse();if(multi)a.batch(false) else a.export(true)}
-                        ClearBatchButton(if(multi)"Make all stickers" else "Make sticker",4,ink,surface,!busy&&!transferActive&&(multi||original),Modifier.widthIn(max=280.dp).fillMaxWidth(.68f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f}.graphicsLayer{
+                        ClearBatchButton(if(multi)"Create all stickers" else "Create sticker",4,ink,surface,!busy&&!transferActive&&(multi||original),Modifier.widthIn(max=280.dp).fillMaxWidth(.68f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f}.graphicsLayer{
                             val t=if(transferActive)transfer.value else 0f
                             val press=kotlin.math.sin(Math.PI.toFloat()*((t/.23f).coerceIn(0f,1f)))
                             scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press
                         },dockGlass,enabled){pulse();pendingBatch=true;if(multi)a.batch(true) else a.sticker()}
                     }else if(studioDock){
                         fun editDock(action:Int){a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,action,includeSound)}
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.weight(1f),dockGlass,enabled){pulse();playing=true;editDock(0)}
-                            ClearBatchButton("Save GIF",0,ink,surface,original&&!busy&&!transferActive,Modifier.weight(1f),dockGlass,enabled){pulse();editDock(1)}
-                        }
-                        ClearBatchButton(if(includeSound)"Create sound sticker" else "Create sticker",4,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(.76f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f},dockGlass,enabled){pulse();studioTransfer=true;editDock(2)}
+                        ClearBatchButton(if(includeSound)"Create sound sticker" else "Create sticker",4,ink,surface,original&&!busy&&!transferActive,Modifier.widthIn(max=300.dp).fillMaxWidth(.82f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f}.graphicsLayer{val t=if(transferActive)transfer.value else 0f;val press=kotlin.math.sin(Math.PI.toFloat()*((t/.23f).coerceIn(0f,1f)));scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press},dockGlass,enabled){pulse();studioTransfer=true;editDock(2)}
                     }
                 }
                 val shape=RoundedCornerShape(50)
@@ -558,8 +552,6 @@ class Frontend {
                     Media(if(ready)current else files.getOrNull(index),Modifier.fillMaxWidth().height(190.dp))
                     if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(!ready&&!busy)Text(status,fontSize=13.sp)
-                    SoftButton({previewIndex=null;pulse();a.export(true)},enabled=ready,modifier=Modifier.fillMaxWidth()){Text("Save GIF")}
-                    SoftButton({previewIndex=null;pulse();a.export(false)},enabled=ready,modifier=Modifier.fillMaxWidth()){Text("Save original")}
                     ActionButton({previewIndex=null;pulse();pendingBatch=true;a.sticker()},enabled=ready,modifier=Modifier.fillMaxWidth()){Text("Make sticker")}
                     SoftButton({previewIndex=null;select(1)},enabled=ready,modifier=Modifier.fillMaxWidth()){Text("Edit in Studio")}
                 }},confirmButton={TextButton({previewIndex=null}){Text("Close")}})
@@ -881,12 +873,12 @@ private const val WATER_TRANSFER_SHADER = """
         float env = exp(-d*d/390.0-c*c/3100.0)*strength;
         float wave = sin(d*0.225)*env;
         float gate = smoothstep(-10.0*unit, 0.0, along) * (1.0-smoothstep(len, len+26.0*unit, along));
-        float2 displacement = (side * lateralPx * (neck*0.20 + wave*0.065) + axis * unit * (wave*14.0 + yn*neck*7.0)) * gate;
+        float2 displacement = (side * lateralPx * (neck*0.28 + wave*0.09) + axis * unit * (wave*21.0 + yn*neck*10.0)) * gate;
         float2 samplePos = clamp(p + displacement, float2(0.0), max(resolution-float2(1.0),float2(0.0)));
         half4 sampled = content.eval(samplePos);
         // The slope of the refractive wave is faintly visible even on a uniform background.
         // No painted contour or coloured overlay.
-        half sheen = half(cos(d*0.225)*env*gate*0.018);
+        half sheen = half(cos(d*0.225)*env*gate*0.030);
         return half4(clamp(sampled.rgb+half3(sheen)*sampled.a,half3(0.0),half3(sampled.a)),sampled.a);
     }
 """

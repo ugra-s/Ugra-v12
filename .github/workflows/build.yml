@@ -83,7 +83,7 @@ jobs:
           printf '%s\n' "$CERT" | grep -Ei 'certificate SHA-256 digest: 04d9a0b92cacd7acc1b7ca103eba2b637ccdafd58d25f24d284ecacb77178e59([[:space:]]|$)'
       - uses: actions/upload-artifact@v4
         with:
-          name: GIF2Sticker-V25-Experimental-APK
+          name: GIF2Sticker-V26-Clean-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
