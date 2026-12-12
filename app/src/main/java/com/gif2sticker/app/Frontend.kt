@@ -171,7 +171,9 @@ class Frontend {
         var canvas by remember { mutableIntStateOf(0) }
         val quality = 0 // Automatic highest quality within WhatsApp size limits.
         var caption by remember { mutableStateOf("") }
-        var includeSound by remember { mutableStateOf(false) }
+        val soundSource = a.current.takeIf{it.isFile}
+        val sourceHasSound by produceState(false,soundSource?.absolutePath,soundSource?.lastModified()){value=false;if(soundSource!=null)value=withContext(Dispatchers.IO){MainActivity.hasAudio(soundSource)}}
+        var includeSound by remember(soundSource?.absolutePath,soundSource?.lastModified()) { mutableStateOf(true) }
         var reverse by remember { mutableStateOf(false) }
         var naming by remember { mutableStateOf(false) }
         var namedPack by remember { mutableStateOf<File?>(null) }
@@ -419,8 +421,8 @@ class Frontend {
                                         else -> SoftField(caption,{caption=it.take(80)},"Add a caption",ink.copy(alpha=.06f),ink)
                                     }
                                 }
-                                FrostGroup(surface,dark,enabled){SettingSwitch("Keep original sound",includeSound,13){pulse();includeSound=it}}
-                                ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();playing=true;a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,0,includeSound)}
+                                if(sourceHasSound)FrostGroup(surface,dark,enabled){SettingSwitch("Keep original sound",includeSound,13){pulse();includeSound=it}} else Text("No audio track in source",fontSize=12.sp,color=ink.copy(alpha=.65f))
+                                ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();playing=true;a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,0,includeSound&&sourceHasSound)}
                                 }
 
                             }
@@ -510,14 +512,14 @@ class Frontend {
                 if(dockVisible) Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom=148.dp,start=20.dp,end=20.dp).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){
                     if(importDock){
                         val multi=files.size>1
-                        ClearBatchButton(if(multi)"Create all stickers" else "Create sticker",4,ink,surface,!busy&&!transferActive&&(multi||original),Modifier.widthIn(max=280.dp).fillMaxWidth(.68f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f}.graphicsLayer{
+                        ClearBatchButton(if(multi)"Create all stickers" else if(sourceHasSound)"Create sound sticker" else "Create sticker",4,ink,surface,!busy&&!transferActive&&(multi||original),Modifier.widthIn(max=280.dp).fillMaxWidth(.68f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f}.graphicsLayer{
                             val t=if(transferActive)transfer.value else 0f
                             val press=kotlin.math.sin(Math.PI.toFloat()*((t/.23f).coerceIn(0f,1f)))
                             scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press
                         },dockGlass,enabled){pulse();pendingBatch=true;if(multi)a.batch(true) else a.sticker()}
                     }else if(studioDock){
-                        fun editDock(action:Int){a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,action,includeSound)}
-                        ClearBatchButton(if(includeSound)"Create sound sticker" else "Create sticker",4,ink,surface,original&&!busy&&!transferActive,Modifier.widthIn(max=300.dp).fillMaxWidth(.82f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f}.graphicsLayer{val t=if(transferActive)transfer.value else 0f;val press=kotlin.math.sin(Math.PI.toFloat()*((t/.23f).coerceIn(0f,1f)));scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press},dockGlass,enabled){pulse();studioTransfer=true;editDock(2)}
+                        fun editDock(action:Int){a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,action,includeSound&&sourceHasSound)}
+                        ClearBatchButton(if(includeSound&&sourceHasSound)"Create sound sticker" else "Create sticker",4,ink,surface,original&&!busy&&!transferActive,Modifier.widthIn(max=300.dp).fillMaxWidth(.82f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f}.graphicsLayer{val t=if(transferActive)transfer.value else 0f;val press=kotlin.math.sin(Math.PI.toFloat()*((t/.23f).coerceIn(0f,1f)));scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press},dockGlass,enabled){pulse();studioTransfer=true;editDock(2)}
                     }
                 }
                 val shape=RoundedCornerShape(50)
@@ -558,7 +560,7 @@ class Frontend {
             }
             if(themePicker) ThemePicker(mode,dark,{themePicker=false}){chosen->pulse();mode=chosen;prefs.edit().putString("mode",chosen).apply();themePicker=false}
             if(naming)AlertDialog(onDismissRequest={naming=false},title={Text("Sticker pack")},text={OutlinedTextField(name,{name=it.take(60)},singleLine=true)},confirmButton={TextButton({a.rename(namedPack,name.trim());naming=false},enabled=name.isNotBlank()){Text("Save")}},dismissButton={TextButton({naming=false}){Text("Cancel")}})
-            if(detail!=null&&!deleting)AlertDialog(onDismissRequest={detail=null},title={Text("Sticker")},text={Media(detail,Modifier.fillMaxWidth().height(230.dp))},confirmButton={TextButton({detail=null}){Text("Done")}},dismissButton={TextButton({deleting=true}){Text("Delete")}})
+            if(detail!=null&&!deleting)AlertDialog(onDismissRequest={detail=null},title={Text("Sticker")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Media(detail,Modifier.fillMaxWidth().height(230.dp));Text(if(detail?.let{StickerProvider.sound(it).isFile}==true)"Sound attached" else "Silent sticker",fontSize=13.sp)}},confirmButton={TextButton({detail=null}){Text("Done")}},dismissButton={TextButton({deleting=true}){Text("Delete")}})
             if(deleting)AlertDialog(onDismissRequest={deleting=false;detail=null},title={Text(if(detail==null)"Delete pack?" else "Delete sticker?")},text={Text("Removes the local copy. WhatsApp may retain imported copies.")},confirmButton={TextButton({detailPack?.let{a.deleteItem(it,detail)};deleting=false;detail=null}){Text("Delete")}},dismissButton={TextButton({deleting=false;detail=null}){Text("Cancel")}})
             }
         }
