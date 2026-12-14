@@ -137,10 +137,7 @@ internal class Studio(private val app: Application) : AndroidViewModel(app) {
     private fun inspect(source: File): Clip {
         val gif = PostImport.isGif(source)
         val duration = if (gif) {
-            val info = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeFile(source.path, info)
-            if (info.outWidth.toLong() * info.outHeight !in 1..16_000_000L) throw IOException("GIF dimensions are unsupported.")
-            android.graphics.Movie.decodeFile(source.path)?.duration()?.toLong()
+            GifTiming.duration(source)
         } else MediaMetadataRetriever().use {
             it.setDataSource(source.path)
             it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
@@ -201,7 +198,7 @@ internal class Studio(private val app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { reason = problem(e) }
         }
-        notice = Notice("$made of ${clips.size} saved. $reason", made < clips.size, made > 0)
+        notice = Notice("$made of ${clips.size} saved. $reason", error = (made < clips.size), saved = (made > 0))
     }
 
     fun name(pack: Pack?, value: String) = work("Saving pack…") {
@@ -270,7 +267,7 @@ private class PackStore(val app: Application) {
     }
 
     private fun thumbnail(source: File, dest: File) {
-        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(source)) { d,_,_ ->
+        val bitmap = ImageDecoder.decodeBitmap(imageSource(source)) { d,_,_ ->
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             d.setTargetSize(96,96)
         }

@@ -11,8 +11,8 @@ android {
         minSdk = 33
         ndk { abiFilters += "arm64-v8a" }
         targetSdk = 34
-        versionCode = 28
-        versionName = "28.0-preview"
+        versionCode = 29
+        versionName = "2.0-debug"
     }
     signingConfigs {
         getByName("debug") {
@@ -32,6 +32,8 @@ android {
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
+    testImplementation(platform("androidx.compose:compose-bom:2025.11.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")
     implementation(platform("androidx.compose:compose-bom:2025.11.00"))
