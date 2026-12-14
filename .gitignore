@@ -1,0 +1,9 @@
+.gradle/
+.kotlin/
+**/build/
+local.properties
+*.jks
+*.keystore
+app/src/main/jniLibs/
+app/src/main/assets/licenses/FFmpeg-LGPL.txt
+app/src/main/assets/licenses/libwebp.txt
