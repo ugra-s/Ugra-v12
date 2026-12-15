@@ -209,6 +209,7 @@ class Frontend {
         var detailPack by remember { mutableStateOf<File?>(null) }
         var detail by remember { mutableStateOf<File?>(null) }
         var deleting by remember { mutableStateOf(false) }
+        var movingSticker by remember { mutableStateOf(false) }
         val dark = mode == "Dark" || mode == "AMOLED" || (mode == "System" && androidx.compose.foundation.isSystemInDarkTheme())
         val ink = if(dark) Color(0xfff5f5fa) else Color(0xff151721)
         val base = if(mode=="AMOLED") Color.Black else if(dark) Color(0xff111114) else Color(0xfff5f5f7)
@@ -623,7 +624,42 @@ class Frontend {
             }
             if(themePicker) ThemePicker(mode,dark,{themePicker=false}){chosen->pulse();mode=chosen;prefs.edit().putString("mode",chosen).apply();themePicker=false}
             if(naming)AlertDialog(onDismissRequest={naming=false},title={Text("Sticker pack")},text={OutlinedTextField(name,{name=it.take(60)},singleLine=true)},confirmButton={TextButton({a.rename(namedPack,name.trim());naming=false},enabled=name.isNotBlank()){Text("Save")}},dismissButton={TextButton({naming=false}){Text("Cancel")}})
-            if(detail!=null&&!deleting)AlertDialog(onDismissRequest={detail=null},title={Text("Sticker")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Media(detail,Modifier.fillMaxWidth().height(230.dp));Text(if(detail?.let{StickerProvider.sound(it).isFile}==true)"Sound attached" else "Silent sticker",fontSize=13.sp)}},confirmButton={TextButton({detail=null}){Text("Done")}},dismissButton={TextButton({deleting=true}){Text("Delete")}})
+            if(detail!=null&&!deleting&&!movingSticker)AlertDialog(
+                onDismissRequest={detail=null},
+                title={Text("Sticker")},
+                text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Media(detail,Modifier.fillMaxWidth().height(220.dp))
+                    Text(if(detail?.let{StickerProvider.sound(it).isFile}==true)"Sound attached" else "Silent sticker",fontSize=13.sp)
+                    val pack=detailPack
+                    val sticker=detail
+                    if(pack!=null&&sticker!=null){
+                        val items=StickerProvider.stickers(pack).toList()
+                        val index=items.indexOf(sticker)
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            TextButton({a.reorderSticker(pack,sticker,-1)},enabled=!busy&&index>0){Text("Move earlier")}
+                            TextButton({a.reorderSticker(pack,sticker,1)},enabled=!busy&&index>=0&&index<items.lastIndex){Text("Move later")}
+                        }
+                        TextButton({a.setPackCover(pack,sticker);detail=null},enabled=!busy&&index>=0){Text("Use as pack cover")}
+                        TextButton({movingSticker=true},enabled=!busy&&packs.any{it!=pack&&StickerProvider.stickers(it).size<30}){Text("Move to another pack")}
+                    }
+                }},
+                confirmButton={TextButton({detail=null}){Text("Done")}},
+                dismissButton={TextButton({deleting=true},enabled=!busy){Text("Delete")}}
+            )
+            if(movingSticker&&detail!=null&&detailPack!=null)AlertDialog(
+                onDismissRequest={movingSticker=false},
+                title={Text("Move sticker to…")},
+                text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    packs.filter{it!=detailPack&&StickerProvider.stickers(it).size<30}.forEach{p->
+                        Row(Modifier.fillMaxWidth().clickable(enabled=!busy){
+                            val from=detailPack;val sticker=detail
+                            if(from!=null&&sticker!=null){a.moveSticker(from,sticker,p);movingSticker=false;detail=null}
+                        }.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){Text(packDisplayName(p,packs),Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis);Text("${StickerProvider.stickers(p).size}/30",fontSize=12.sp)}
+                    }
+                    Text("Sticker and its audio are moved together. WhatsApp may retain previously imported copies.",fontSize=12.sp)
+                }},
+                confirmButton={TextButton({movingSticker=false}){Text("Cancel")}}
+            )
             if(deleting)AlertDialog(onDismissRequest={deleting=false;detail=null},title={Text(if(detail==null)"Delete pack?" else "Delete sticker?")},text={Text("Removes the local copy. WhatsApp may retain imported copies.")},confirmButton={TextButton({detailPack?.let{a.deleteItem(it,detail)};deleting=false;detail=null}){Text("Delete")}},dismissButton={TextButton({deleting=false;detail=null}){Text("Cancel")}})
             }
         }
