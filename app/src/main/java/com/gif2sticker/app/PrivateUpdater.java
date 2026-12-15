@@ -29,7 +29,7 @@ final class PrivateUpdater {
     private final SharedPreferences prefs;
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private boolean working;
-    private Release pending;
+    
     PrivateUpdater(MainActivity activity){a=activity;prefs=a.getSharedPreferences("private_updater",Context.MODE_PRIVATE);}
     private boolean alive(){return !a.isFinishing()&&!a.isDestroyed();}
     private void toast(String s){if(alive())Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
@@ -42,7 +42,7 @@ final class PrivateUpdater {
                 if(i==0){if(!prefs.contains("token"))connect();else check(true);}
                 if(i==1)connect();
                 if(i==2){prefs.edit().putBoolean("auto",!prefs.getBoolean("auto",true)).apply();open();}
-                if(i==3){prefs.edit().remove("token").apply();pending=null;toast("Private updates disconnected.");}
+                if(i==3){prefs.edit().remove("token").apply();toast("Private updates disconnected.");}
             }).setNegativeButton("Close",null).show();
     }
     private void connect(){
@@ -130,7 +130,7 @@ final class PrivateUpdater {
         io.execute(()->{
             try{
                 Release r=latest(token());
-                a.runOnUiThread(()->{working=false;if(!alive())return;if(r==null){if(manual)toast("No newer approved stable release found.");}else{pending=r;offer(r);}});
+                a.runOnUiThread(()->{working=false;if(!alive())return;if(r==null){if(manual)toast("No newer approved stable release found.");}else{offer(r);}});
             }catch(Exception e){a.runOnUiThread(()->{working=false;if(manual)toast("Update check failed. Check network and token access.");});}
         });
     }
@@ -149,7 +149,7 @@ final class PrivateUpdater {
         working=true;
         ProgressDialog p=new ProgressDialog(a);p.setTitle("Downloading verified update");p.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);p.setMax(100);p.setCancelable(false);p.show();
         io.execute(()->{
-            File dir=new File(a.getCacheDir(),"private_updates");File part=new File(dir,"download.part"),apk=new File(dir,"Gifpeel.apk");
+            File dir=new File(a.getCacheDir(),"private_updates");File part=new File(dir,"download.part.apk"),apk=new File(dir,"Gifpeel.apk");
             try{
                 if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cannot create update cache.");
                 part.delete();
@@ -185,7 +185,7 @@ final class PrivateUpdater {
     private void verify(File apk,long version)throws Exception{
         PackageInfo info=a.getPackageManager().getPackageArchiveInfo(apk.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
         if(info==null||!a.getPackageName().equals(info.packageName)||info.getLongVersionCode()!=version||version<=installed()||info.signingInfo==null)throw new IOException("Incompatible APK.");
-        Signature[] signers=info.signingInfo.getApkContentsSigners();
+        android.content.pm.Signature[] signers=info.signingInfo.getApkContentsSigners();
         if(signers.length!=1||!CERT.equals(hex(MessageDigest.getInstance("SHA-256").digest(signers[0].toByteArray()))))throw new IOException("Wrong signing certificate.");
     }
     private void install(File apk){
