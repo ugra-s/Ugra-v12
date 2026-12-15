@@ -72,6 +72,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.graphics.toArgb
 import android.media.MediaMetadataRetriever
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -172,6 +175,25 @@ class Frontend {
         var length by remember { mutableFloatStateOf(3f) }
         var speed by remember { mutableIntStateOf(0) }
         var crop by remember { mutableIntStateOf(0) }
+        var zoom by remember { mutableFloatStateOf(1f) }
+        var cropX by remember { mutableFloatStateOf(.5f) }
+        var cropY by remember { mutableFloatStateOf(.5f) }
+        var textX by remember { mutableFloatStateOf(.5f) }
+        var textY by remember { mutableFloatStateOf(.93f) }
+        var textSize by remember { mutableFloatStateOf(38f) }
+        var textFont by remember { mutableIntStateOf(0) }
+        var textColorIndex by remember { mutableIntStateOf(0) }
+        val captionColors=listOf(Color.White,Color(0xffffdf68),Color(0xffffa9c2),Color(0xffa8dfff))
+        val captionColor=captionColors[textColorIndex].toArgb()
+        LaunchedEffect(a.current.absolutePath){zoom=1f;cropX=.5f;cropY=.5f}
+        val recent=remember { mutableStateListOf<String>().apply {
+            runCatching { val array=org.json.JSONArray(prefs.getString("recent_x_links","[]") ?: "[]");for(i in 0 until minOf(array.length(),8)){val item=array.optString(i);if(validPostLink(item))add(item)} }
+        } }
+        fun recordRecent(value:String){
+            if(!validPostLink(value))return
+            recent.remove(value);recent.add(0,value);while(recent.size>8)recent.removeAt(recent.lastIndex)
+            prefs.edit().putString("recent_x_links",org.json.JSONArray(recent.toList()).toString()).apply()
+        }
         var canvas by remember { mutableIntStateOf(0) }
         val quality = 0 // Automatic highest quality within WhatsApp size limits.
         var caption by remember { mutableStateOf("") }
@@ -180,7 +202,7 @@ class Frontend {
         var includeSound by remember(soundSource?.absolutePath,soundSource?.lastModified()) { mutableStateOf(true) }
         var reverse by remember { mutableStateOf(false) }
         var previewRequest by remember { mutableStateOf("") }
-        val editSignature=listOf(a.current.absolutePath,a.current.lastModified(),start,length,speed,crop,canvas,caption,reverse).joinToString("|")
+        val editSignature=listOf(a.current.absolutePath,a.current.lastModified(),start,length,speed,crop,canvas,caption,reverse,zoom,cropX,cropY,textX,textY,textSize,captionColor,textFont).joinToString("|")
         var naming by remember { mutableStateOf(false) }
         var namedPack by remember { mutableStateOf<File?>(null) }
         var name by remember { mutableStateOf("") }
@@ -205,13 +227,14 @@ class Frontend {
         androidx.activity.compose.BackHandler(enabled=tab==3||transferActive){
             if(!transferActive){if(settingsPage!=0)settingsPage=0 else tab=previousMainTab}
         }
-        val lower=if(tab==0||mode=="AMOLED")base else sampled?.let{lerp(base,it,if(dark).09f else .06f)}?:base
+        val palette=sampled?.takeIf{adaptive&&mode!="AMOLED"&&backgroundMode!="Plain"}
+        val lower=palette?.let{lerp(base,it,if(dark).32f else .20f)}?:base
         val accent = if(dark) Color(0xffdedee4) else Color(0xff44464d)
-        val surface = if(dark) Color(0xff18181c) else Color.White
+        val surface = if(mode=="AMOLED") Color.Black else palette?.let{lerp(if(dark)Color(0xff18181c) else Color.White,it,if(dark).16f else .09f)}?:if(dark) Color(0xff18181c) else Color.White
         val backdrop = rememberLayerBackdrop()
         // A distinct, background-only layer: in-content lenses never sample themselves.
         val controlBackdrop = rememberLayerBackdrop()
-        val backgroundBrush = Brush.verticalGradient(listOf(base, if(mode=="AMOLED") base else if(dark) Color(0xff151518) else Color(0xffe9eaee)))
+        val backgroundBrush = Brush.verticalGradient(listOf(base,palette?.let{lerp(base,it,if(dark).24f else .14f)}?:base,lower))
         val opticalMode = if(mode=="AMOLED") "Plain" else if(tab==0) backgroundMode else if(backgroundMode=="Glass") "Glass" else "Plain"
         val opticalMedia = current ?: files.firstOrNull()
         val importDock = tab==0 && (files.size>1 || current!=null)
@@ -275,6 +298,7 @@ class Frontend {
             if(completedJob!=seenJob){
                 seenJob=completedJob
                 val isStickerSave=status=="Sticker saved to pack" || status=="Edited sticker saved" || Regex("^\\d+ stickers created").containsMatchIn(status)
+                if(status.contains(" animations · ")&&status.endsWith(" previews ready"))recordRecent(link.trim())
                 if(!isStickerSave && status!="Edited preview ready") android.widget.Toast.makeText(a,status,if(status.startsWith("Error"))android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT).show()
                 if(pendingBatch || studioTransfer){
                     val fromStudio=studioTransfer
@@ -325,7 +349,7 @@ class Frontend {
                 }.getOrNull() else null
             }.background(base).statusBarsPadding()) {
                 Box(Modifier.matchParentSize().layerBackdrop(controlBackdrop)) {
-                    OpticalBackground(opticalMode,opticalMedia,dark,base,if(tab==0)backgroundBrush else Brush.verticalGradient(listOf(base,lower)),Modifier.fillMaxSize())
+                    OpticalBackground(opticalMode,opticalMedia,dark,base,backgroundBrush,Modifier.fillMaxSize())
                 }
                 // In-content optical controls sample the background-only sibling above.
                 val actionGlass=if(enabled) Modifier.drawBackdrop(backdrop=controlBackdrop,shape={RoundedCornerShape(50)},effects={ugraOptics(refraction,softness,dispersion,dark)},highlight={Highlight(width=.01.dp)}) else Modifier
@@ -333,7 +357,7 @@ class Frontend {
                 val dockGlass=if(enabled) Modifier.drawBackdrop(backdrop=backdrop,shape={RoundedCornerShape(50)},effects={ugraOptics(refraction,softness,dispersion,dark)},highlight={Highlight(width=.01.dp)}) else Modifier
                 key(tab,if(tab==3)settingsPage else 0) {
                     Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-                    OpticalBackground(opticalMode,opticalMedia,dark,base,if(tab==0)backgroundBrush else Brush.verticalGradient(listOf(base,lower)),Modifier.matchParentSize())
+                    OpticalBackground(opticalMode,opticalMedia,dark,base,backgroundBrush,Modifier.matchParentSize())
                     Column(Modifier.fillMaxSize().pointerInput(tab){awaitPointerEventScope{while(true){val e=awaitPointerEvent(PointerEventPass.Final);val down=e.changes.any{it.pressed};if(!down&&fingerDown)elasticPull=0f;fingerDown=down}}}.nestedScroll(elasticConnection).graphicsLayer{translationY=elasticY}.verticalScroll(if(tab==0)importScroll else if(tab==1)studioScroll else rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=if(tab==3)32.dp else if(dockVisible)208.dp else 112.dp).navigationBarsPadding(), verticalArrangement=Arrangement.spacedBy(9.dp)) {
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
@@ -365,6 +389,12 @@ class Frontend {
                                 AnimatedVisibility(copiedLink!=null&&link.isBlank()&&!busy&&!transferActive){
                                     Group(surface){Text("Import copied link?",fontWeight=FontWeight.SemiBold);Row{TextButton({val value=copiedLink.orEmpty();dismissedClip=value;copiedLink=null;link=value;focusManager.clearFocus();if(validPostLink(value))a.fetchPost(value)}){Text("Import")};TextButton({dismissedClip=copiedLink.orEmpty();copiedLink=null}){Text("Not now")}}}
                                 }
+                                 if(recent.isNotEmpty()&&!busy&&current==null){
+                                     FrostGroup(surface,dark,enabled){
+                                         Row(verticalAlignment=Alignment.CenterVertically){Text("Recent links",Modifier.weight(1f),fontWeight=FontWeight.SemiBold);TextButton({recent.clear();prefs.edit().remove("recent_x_links").apply()}){Text("Clear")}}
+                                         recent.take(4).forEach{item->Row(Modifier.fillMaxWidth().clickable{pulse();link=item;focusManager.clearFocus();a.fetchPost(item)}.padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){Text(compactLink(item),Modifier.weight(1f),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis);Text("›")}}
+                                     }
+                                 }
                                 AnimatedVisibility(current==null&&!busy&&files.isEmpty(),enter=fadeIn(),exit=fadeOut()){
                                     Column(Modifier.fillMaxWidth().padding(top=48.dp,bottom=24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
                                         NavGlyph(0,ink.copy(alpha=.38f));Text("Nothing imported yet",fontSize=17.sp,fontWeight=FontWeight.SemiBold);Text("Your imported animations will appear here.",fontSize=13.sp,color=ink.copy(alpha=.55f),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
@@ -399,12 +429,28 @@ class Frontend {
                                 fun setLength(v:Float){length=v.coerceIn(.3f,if(duration>=.3f)(duration-start).coerceIn(.3f,9.8f) else 9.8f)}
                                 if(shown!=null){
                                     val previewShape=RoundedCornerShape(21.dp)
-                                    Box(Modifier.fillMaxWidth().height(240.dp).clip(previewShape).background(ink.copy(alpha=.06f)),contentAlignment=Alignment.Center){
+                                    Box(Modifier.fillMaxWidth().height(288.dp).clip(previewShape).background(ink.copy(alpha=.06f)),contentAlignment=Alignment.Center){
                                         FrostBitmap(shown,Modifier.matchParentSize().composeBlur(22.dp))
                                         Box(Modifier.matchParentSize().background(surface.copy(alpha=.24f)))
-                                        Box(Modifier.size(240.dp).clip(RoundedCornerShape(12.dp)).background(if(rendered!=null||canvas==0)Color.Transparent else if(canvas==1)Color.Black else Color.White),contentAlignment=Alignment.Center){
+                                        Box(Modifier.size(268.dp).clip(RoundedCornerShape(12.dp)).background(if(rendered!=null||canvas==0)Color.Transparent else if(canvas==1)Color.Black else Color.White),contentAlignment=Alignment.Center){
                                             if(rendered!=null) Media(rendered,Modifier.fillMaxSize(),playing)
-                                            else {Media(shown,Modifier.fillMaxSize(),playing,crop);if(caption.isNotBlank())Text(caption,Modifier.align(Alignment.BottomCenter).padding(horizontal=7.dp,vertical=12.dp),color=Color.White,fontWeight=FontWeight.Bold,fontSize=18.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis,style=LocalTextStyle.current.copy(shadow=androidx.compose.ui.graphics.Shadow(Color.Black,Offset(1f,2f),4f)))}
+                                             else {
+                                                 if(crop==3) CropMedia(shown,Modifier.fillMaxSize(),playing,zoom,cropX,cropY) else Media(shown,Modifier.fillMaxSize(),playing,crop)
+                                                 if(caption.isNotBlank()){
+                                                     val bitmap=remember(caption,textX,textY,textSize,captionColor,textFont){StudioCodec.captionBitmap(caption,textX.toDouble(),textY.toDouble(),textSize.toDouble(),captionColor,textFont).asImageBitmap()}
+                                                     Image(bitmap,null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+                                                 }
+                                                 if(!busy&&tool==1&&crop==3) Box(Modifier.matchParentSize().pointerInput(shown.absolutePath){
+                                                     detectTransformGestures{_,pan,scale,_->
+                                                         zoom=(zoom*scale).coerceIn(1f,3f)
+                                                         cropX=(cropX-pan.x/size.width.coerceAtLeast(1)).coerceIn(0f,1f)
+                                                         cropY=(cropY-pan.y/size.height.coerceAtLeast(1)).coerceIn(0f,1f)
+                                                     }
+                                                 })
+                                                 if(!busy&&tool==3&&caption.isNotBlank())Box(Modifier.matchParentSize().pointerInput(shown.absolutePath){
+                                                     detectDragGestures{change,drag->change.consume();textX=(textX+drag.x/size.width.coerceAtLeast(1)).coerceIn(0f,1f);textY=(textY+drag.y/size.height.coerceAtLeast(1)).coerceIn(0f,1f)}
+                                                 })
+                                             }
                                         }
                                         Box(Modifier.align(Alignment.BottomStart).padding(10.dp).size(40.dp).background(Color.Black.copy(alpha=.48f),CircleShape).clip(CircleShape).clickable(onClickLabel=if(playing)"Pause preview" else "Play preview"){pulse();playing=!playing},contentAlignment=Alignment.Center){NavGlyph(if(playing)11 else 10,Color.White,18)}
                                         if(duration>0f)Text("${"%.1f".format(duration)} s source",Modifier.align(Alignment.BottomEnd).padding(10.dp).background(Color.Black.copy(alpha=.48f),RoundedCornerShape(14.dp)).padding(horizontal=9.dp,vertical=5.dp),color=Color.White,fontSize=11.sp)
@@ -418,13 +464,26 @@ class Frontend {
                                 FrostGroup(surface,dark,enabled){
                                     when(tool){
                                         0->{Text("Start · ${"%.1f".format(start)} s",fontSize=13.sp);UgraSlider(start,{if((start*10).toInt()!=(it*10).toInt())pulse();setStart(it)},valueRange=0f..maxStart.coerceAtLeast(.001f));Text("Length · ${"%.1f".format(length)} s",fontSize=13.sp);UgraSlider(length,{if((length*10).toInt()!=(it*10).toInt())pulse();setLength(it)},valueRange=.3f..maxLength.coerceAtLeast(.301f))}
-                                        1->{Choice("Framing",listOf("Fit","Square","Zoom"),crop){if(!busy){pulse();crop=it}};Choice("Canvas",listOf("Clear","Black","White"),canvas){pulse();canvas=it}}
+                                        1->{Choice("Framing",listOf("Fit","Square","Zoom","Custom"),crop){if(!busy){pulse();crop=it}};if(crop==3){
+                                             Text("Pinch or drag to frame your sticker",fontSize=12.sp,color=ink.copy(alpha=.7f))
+                                             Text("Zoom · ${"%.2f".format(zoom)}×",fontSize=13.sp);UgraSlider(zoom,{zoom=it},1f..3f)
+                                             Text("Horizontal position",fontSize=13.sp);UgraSlider(cropX,{cropX=it},0f..1f)
+                                             Text("Vertical position",fontSize=13.sp);UgraSlider(cropY,{cropY=it},0f..1f)
+                                             TextButton({zoom=1f;cropX=.5f;cropY=.5f}){Text("Reset framing")}
+                                         };Choice("Canvas",listOf("Clear","Black","White"),canvas){pulse();canvas=it}}
                                         2->{Choice("Speed",listOf("1×","0.5×","1.5×","2×"),speed){pulse();speed=it};SettingSwitch("Reverse animation",reverse,13){pulse();reverse=it}}
-                                        else -> SoftField(caption,{caption=it.take(80)},"Add a caption",ink.copy(alpha=.06f),ink)
+                                        else -> {
+                                             SoftField(caption,{caption=it.take(80)},"Add a caption",ink.copy(alpha=.06f),ink)
+                                             Text("Drag the caption on the preview",fontSize=12.sp,color=ink.copy(alpha=.7f))
+                                             Text("Text size",fontSize=13.sp);UgraSlider(textSize,{textSize=it},18f..80f)
+                                             Choice("Typeface",listOf("Sans","Serif","Mono"),textFont){textFont=it}
+                                             Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){captionColors.forEachIndexed{i,color->Box(Modifier.size(34.dp).clip(CircleShape).background(color).border(if(i==textColorIndex)3.dp else 1.dp,if(i==textColorIndex)ink else ink.copy(alpha=.25f),CircleShape).clickable(onClickLabel="Caption colour ${i+1}"){textColorIndex=i})}}
+                                             TextButton({textX=.5f;textY=.93f;textSize=38f;textFont=0;textColorIndex=0}){Text("Reset text style")}
+                                         }
                                     }
                                 }
                                 if(sourceHasSound)FrostGroup(surface,dark,enabled){SettingSwitch("Keep original sound",includeSound,13){pulse();includeSound=it}} else Text("No audio track in source",fontSize=12.sp,color=ink.copy(alpha=.65f))
-                                ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();playing=true;previewRequest=editSignature;a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,0,includeSound&&sourceHasSound)}
+                                ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();playing=true;previewRequest=editSignature;a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,0,includeSound&&sourceHasSound,zoom.toDouble(),cropX.toDouble(),cropY.toDouble(),textX.toDouble(),textY.toDouble(),textSize.toDouble(),captionColor,textFont)}
                                 }
 
                             }
@@ -467,7 +526,8 @@ class Frontend {
                                     FrostGroup(surface,dark,enabled){
                                         SettingLink("Theme",14,mode){pulse();themePicker=true}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
-                                        SettingSwitch("Dynamic colours",adaptive,15){pulse();adaptive=it;prefs.edit().putBoolean("adaptive",it).apply()}
+                                        SettingSwitch("Media-adaptive colours",adaptive,15){pulse();adaptive=it;prefs.edit().putBoolean("adaptive",it).apply()}
+                                        Text("Tints glass and background using the imported animation. Plain and AMOLED stay neutral.",fontSize=12.sp,color=ink.copy(alpha=.65f))
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
                                         Choice("Import background",backgroundModes,backgroundModes.indexOf(backgroundMode).coerceAtLeast(0)){pulse();backgroundMode=backgroundModes[it];prefs.edit().putString("background_v25",backgroundMode).apply()}
                                         Text("Glass adds subtle depth. Media uses a still frame. AMOLED stays black.",fontSize=12.sp,color=ink.copy(alpha=.65f))
@@ -476,7 +536,12 @@ class Frontend {
                                     FrostGroup(surface,dark,enabled){
                                         SettingSwitch("Live glass",enabled,16){pulse();enabled=it;prefs.edit().putBoolean("enabled",it).apply()}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
-                                        SettingLink("Glass customization",17){pulse();settingsPage=1}
+                                        Choice("Glass preset",listOf("Clear","Liquid","Frost"),if(refraction>=30f&&softness<=6f)0 else if(softness>=15f)2 else 1){i->
+                                            pulse();enabled=true
+                                            refraction=listOf(34f,24f,12f)[i];softness=listOf(3f,8f,20f)[i];opacity=listOf(.06f,.12f,.30f)[i]
+                                            prefs.edit().putBoolean("enabled",true).putFloat("refraction",refraction).putFloat("blur",softness).putFloat("opacity",opacity).apply()
+                                        }
+                                        SettingLink("Advanced glass controls",17){pulse();settingsPage=1}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
                                         SettingSwitch("Chromatic dispersion",dispersion,18){pulse();dispersion=it;prefs.edit().putBoolean("dispersion_v16",it).apply()}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
@@ -521,7 +586,7 @@ class Frontend {
                             scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press
                         },dockGlass,enabled){pulse();pendingBatch=true;if(multi)a.batch(true) else a.sticker()}
                     }else if(studioDock){
-                        fun editDock(action:Int){a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,action,includeSound&&sourceHasSound)}
+                        fun editDock(action:Int){a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,action,includeSound&&sourceHasSound,zoom.toDouble(),cropX.toDouble(),cropY.toDouble(),textX.toDouble(),textY.toDouble(),textSize.toDouble(),captionColor,textFont)}
                         ClearBatchButton(if(includeSound&&sourceHasSound)"Create sound sticker" else "Create sticker",4,ink,surface,original&&!busy&&!transferActive,Modifier.widthIn(max=300.dp).fillMaxWidth(.82f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f}.graphicsLayer{val t=if(transferActive)transfer.value else 0f;val press=kotlin.math.sin(Math.PI.toFloat()*((t/.23f).coerceIn(0f,1f)));scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press},dockGlass,enabled){pulse();studioTransfer=true;editDock(2)}
                     }
                 }
@@ -532,7 +597,7 @@ class Frontend {
                     val cell=maxWidth/3
                     val arrival=transferActive&&transfer.value>.63f
                     val slide by animateDpAsState(cell*(if(dragging)navDragFraction else (if(arrival)1 else navIndex.coerceAtLeast(0)).toFloat()),if(dragging)snap() else spring(dampingRatio=.72f,stiffness=320f),label="navigation")
-                    val navStretch by animateFloatAsState(if(dragging)1.18f else 1f,spring(dampingRatio=.74f,stiffness=340f),label="lens stretch")
+                    val navStretch by animateFloatAsState(if(dragging)1.22f else 1f,spring(dampingRatio=.74f,stiffness=340f),label="lens stretch")
                     val pill=RoundedCornerShape(50)
                     if(navIndex>=0) Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().graphicsLayer{scaleX=navStretch;scaleY=1f-(navStretch-1f)*.45f}.clip(pill).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={ugraOptics(refraction*.75f,softness*.5f,dispersion,dark)},highlight={Highlight(width=.01.dp)})else Modifier.background(surface,pill)).background(ink.copy(alpha=if(enabled).015f else .10f),pill))
                     Row(Modifier.fillMaxSize().pointerInput(Unit){detectHorizontalDragGestures(onDragStart={p->navDragFraction=(p.x/(size.width/3f)-.5f).coerceIn(0f,2f);dragging=true},onDragEnd={dragging=false;selectNow(navOrder[kotlin.math.round(navDragFraction).toInt().coerceIn(0,2)])},onDragCancel={dragging=false}){change,_->change.consume();navDragFraction=(change.position.x/(size.width/3f)-.5f).coerceIn(0f,2f)}}){navOrder.forEach { i ->
@@ -573,6 +638,30 @@ class Frontend {
 }
 @Composable private fun Media(file:File?,modifier:Modifier,playing:Boolean=true,framing:Int=0){if(file==null||!file.isFile)return;key(file.absolutePath,file.lastModified()){AndroidView(factory={context->ImageView(context).apply{scaleType=if(framing==0)ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP;try{val d=ImageDecoder.decodeDrawable(ImageDecoder.createSource(file));setImageDrawable(d);if(d is AnimatedImageDrawable){d.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE;if(playing)d.start()}}catch(_:Exception){}}},modifier=modifier.clip(RoundedCornerShape(16.dp)),update={view->view.scaleType=if(framing==0)ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP;view.scaleX=if(framing==2)1.25f else 1f;view.scaleY=if(framing==2)1.25f else 1f;(view.drawable as? AnimatedImageDrawable)?.let{if(playing&&!it.isRunning)it.start() else if(!playing&&it.isRunning)it.stop()}},onReset=null,onRelease={ (it.drawable as? AnimatedImageDrawable)?.stop();it.setImageDrawable(null) })}}
 
+// Square preview uses the same normalized geometry as StudioCodec.
+@Composable private fun CropMedia(file:File,modifier:Modifier,playing:Boolean,zoom:Float,px:Float,py:Float){
+    key(file.absolutePath,file.lastModified()){
+        AndroidView(factory={context->CropImageView(context).apply{
+            try{val d=ImageDecoder.decodeDrawable(ImageDecoder.createSource(file));setImageDrawable(d);if(d is AnimatedImageDrawable){d.repeatCount=AnimatedImageDrawable.REPEAT_INFINITE;if(playing)d.start()}}catch(_:Exception){}
+        }},modifier=modifier,update={v->v.frame(zoom,px,py);(v.drawable as? AnimatedImageDrawable)?.let{if(playing&&!it.isRunning)it.start()else if(!playing&&it.isRunning)it.stop()}},onReset=null,onRelease={(it.drawable as? AnimatedImageDrawable)?.stop();it.setImageDrawable(null)})
+    }
+}
+private class CropImageView(context:Context):ImageView(context){
+    private var z=1f
+    private var pxFraction=.5f
+    private var pyFraction=.5f
+    init{scaleType=ImageView.ScaleType.MATRIX}
+    fun frame(zoom:Float,px:Float,py:Float){z=zoom.coerceIn(1f,3f);pxFraction=px.coerceIn(0f,1f);pyFraction=py.coerceIn(0f,1f);applyFrame()}
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);applyFrame()}
+    private fun applyFrame(){
+        val d=drawable?:return
+        val dw=d.intrinsicWidth.toFloat();val dh=d.intrinsicHeight.toFloat()
+        if(dw<=0||dh<=0||width<=0||height<=0)return
+        val side=minOf(dw,dh)/z;val scale=minOf(width,height)/side
+        imageMatrix=android.graphics.Matrix().apply{setScale(scale,scale);postTranslate(-(dw-side)*pxFraction*scale+(width-side*scale)/2f,-(dh-side)*pyFraction*scale+(height-side*scale)/2f)}
+    }
+}
+
 // Optics Lab capsule SDF, adapted from bitmap sampling to the captured backdrop.
 private const val UGRA_OPTICS_SHADER = """
     uniform shader content;
@@ -606,7 +695,7 @@ private const val UGRA_OPTICS_SHADER = """
         float shoulder=exp(-shoulderPos*shoulderPos);
         float light=max(0.0,dot(n,normalize(float2(-0.65,-1.0))));
         float shade=max(0.0,dot(n,normalize(float2(0.65,1.0))));
-        rgb+=float3((rim*0.22+shoulder*0.095)*light);
+        rgb+=float3((rim*0.29+shoulder*0.12)*light);
         rgb-=float3((rim*0.13+shoulder*0.055)*shade);
         rgb=mix(rgb,float3(0.15+0.65*(1.0-night)),0.035);
         return half4(half3(clamp(rgb,0.0,1.0)),1.0);
@@ -618,7 +707,7 @@ private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispe
     if(refraction<=0f)return
     val ok=runCatching{
         val bevelPx=(size.minDimension*.30f).coerceAtLeast(1f)
-        val depthPx=(refraction*.40f*density).coerceIn(0f,bevelPx*.43f)
+        val depthPx=(refraction*.52f*density).coerceIn(0f,bevelPx*.58f)
         val shader=obtainRuntimeShader("ugra-v23-capsule",UGRA_OPTICS_SHADER)
         shader.setFloatUniform("size",size.width,size.height)
         shader.setFloatUniform("offset",-padding,-padding)
@@ -656,7 +745,7 @@ private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispe
                             cubicTo(w*.02f,y-h*.03f,-w*.12f,y+h*.26f,-w*.3f,y+h*.32f)
                             close()
                         }
-                        drawPath(p,Brush.linearGradient(listOf(shade,mid,bright,mid,shade),start=Offset(w*.15f,y-h*.12f),end=Offset(w*.73f,y+h*.25f)))
+                        drawPath(p,Brush.linearGradient(listOf(shade,mid,bright,mid,shade),start=Offset(w*.15f,y-h*.12f),end=Offset(w*.73f,y+h*.25f)),alpha=.55f)
                     }
                 }
             }
