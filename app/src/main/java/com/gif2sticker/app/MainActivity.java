@@ -22,15 +22,24 @@ public class MainActivity extends androidx.activity.ComponentActivity {
  void activate(File p){if(!busy){selectPack(p);publish();}}
  void reorderSticker(File pack,File sticker,int direction){
   if(busy)return;
-  try{java.util.ArrayList<File> list=new java.util.ArrayList<>(java.util.Arrays.asList(StickerProvider.stickers(pack)));int i=list.indexOf(sticker),j=i+direction;if(i>=0&&j>=0&&j<list.size()){java.util.Collections.swap(list,i,j);StickerProvider.writeOrder(pack,list);message="Sticker order updated";}}catch(IOException e){message="Error: "+e.getMessage();}publish();
+  try{java.util.ArrayList<File> list=new java.util.ArrayList<>(java.util.Arrays.asList(StickerProvider.stickers(pack)));int i=list.indexOf(sticker),j=i+direction;if(i>=0&&j>=0&&j<list.size()){list.remove(i);list.add(j,sticker);StickerProvider.writeOrder(pack,list);message="Sticker order updated";}}catch(IOException e){message="Error: "+e.getMessage();}publish();
  }
  void setPackCover(File pack,File sticker){
   if(busy||!java.util.Arrays.asList(StickerProvider.stickers(pack)).contains(sticker))return;
   run("Updating pack cover…",()->{File temp=new File(pack,"tray-new.png");try{Codec.tray(this,sticker,temp);if(!temp.renameTo(new File(pack,"tray.png")))throw new IOException("Could not replace pack cover");pack.setLastModified(System.currentTimeMillis());return "Pack cover updated";}finally{temp.delete();}},null);
  }
- void moveSticker(File from,File sticker,File to){
-  if(busy||from.equals(to)||!java.util.Arrays.asList(StickerProvider.packs(this)).contains(to)||!java.util.Arrays.asList(StickerProvider.stickers(from)).contains(sticker))return;
-  run("Moving sticker…",()->{
+ void moveSticker(File from,File sticker,File to){moveStickers(from,java.util.Collections.singletonList(sticker),to);}
+ void moveStickers(File from,java.util.List<File> requested,File to){
+  java.util.ArrayList<File> items=new java.util.ArrayList<>(new java.util.LinkedHashSet<>(requested));
+  if(busy||items.isEmpty()||from.equals(to)||!java.util.Arrays.asList(StickerProvider.packs(this)).contains(to)||!java.util.Arrays.asList(StickerProvider.packs(this)).contains(from)||!java.util.Arrays.asList(StickerProvider.stickers(from)).containsAll(items))return;
+  run("Moving stickers…",()->{
+   if(StickerProvider.stickers(to).length+items.size()>30)throw new IOException("Target pack does not have enough room");
+   int moved=0;
+   for(File sticker:items){try{moveOne(from,sticker,to);moved++;}catch(Exception e){if(moved==0)throw e;return moved+" of "+items.size()+" stickers moved; stopped: "+e.getMessage();}}
+   return moved==1?"Sticker moved":moved+" stickers moved";
+  },null);
+ }
+ private void moveOne(File from,File sticker,File to)throws Exception{
    if(StickerProvider.stickers(to).length>=30)throw new IOException("Target pack is full");
    File sourceSound=StickerProvider.sound(sticker);
    for(File existing:StickerProvider.stickers(to))if(sameBytes(existing,sticker)&&((!sourceSound.isFile()&&!StickerProvider.sound(existing).isFile())||(sourceSound.isFile()&&StickerProvider.sound(existing).isFile()&&sameBytes(sourceSound,StickerProvider.sound(existing)))))throw new IOException("Sticker already exists in target pack");
@@ -45,8 +54,6 @@ public class MainActivity extends androidx.activity.ComponentActivity {
    }catch(Exception e){dest.delete();destSound.delete();throw e;}
    if(!sticker.delete()){dest.delete();destSound.delete();throw new IOException("Could not remove original sticker");}
    sourceSound.delete();from.setLastModified(System.currentTimeMillis());to.setLastModified(System.currentTimeMillis());
-   return "Sticker moved";
-  },null);
  }
 
  void deleteItem(File p,File f){if(busy)return;if(f!=null){if(!f.delete())message="Delete failed";else StickerProvider.sound(f).delete();p.setLastModified(System.currentTimeMillis());}else{File[] fs=p.listFiles();if(fs!=null)for(File x:fs)x.delete();if(!p.delete())message="Delete failed";if(targetPackId.equals(p.getName())){targetPackId="";getPreferences(0).edit().remove("targetPack").apply();}}publish();}
