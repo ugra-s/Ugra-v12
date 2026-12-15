@@ -87,3 +87,32 @@ jobs:
             exit 0
           fi
           gh release create "$TAG" release/Gifpeel.apk --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --title "Gifpeel $VERSION" --notes-file release/notes.txt
+      - name: Refresh static update feed after verified public publication
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(jq -er '.mode' release-approval.json)" == "publish" ]] || exit 0
+          VERSION="$(jq -er '.version_code | tostring' release-approval.json)"
+          TAG="gifpeel-stable-$VERSION"
+          HASH="$(sha256sum release/Gifpeel.apk | cut -d ' ' -f 1)"
+          SIZE="$(stat -c %s release/Gifpeel.apk)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > published.json
+          jq -e --arg hash "sha256:$HASH" --argjson size "$SIZE" '
+            .draft == false and .prerelease == false and
+            any(.assets[]; .name == "Gifpeel.apk" and .state == "uploaded" and .size == $size and .digest == $hash)
+          ' published.json
+          jq -n --argjson v "$VERSION" --argjson size "$SIZE" --arg hash "$HASH" --arg notes "$(jq -r '.body // ""' published.json)" '
+            {schema:1,version_code:$v,size:$size,sha256:$hash,notes:$notes}
+          ' > update.json
+          ENDPOINT="repos/$GITHUB_REPOSITORY/contents/update.json"
+          if gh api "$ENDPOINT?ref=gifpeel-release-publisher" > existing.json 2>/dev/null; then
+            OLD_VERSION="$(jq -er '.content' existing.json | base64 -d | jq -er '.version_code')"
+            if [[ "$OLD_VERSION" -gt "$VERSION" ]]; then echo "Newer feed already published"; exit 0; fi
+            OLD_SHA="$(jq -er '.sha' existing.json)"
+            gh api -X PUT "$ENDPOINT" -f branch=gifpeel-release-publisher -f message="Publish verified update metadata V$VERSION" -f sha="$OLD_SHA" -f content="$(base64 -w0 update.json)" >/dev/null
+          else
+            gh api -X PUT "$ENDPOINT" -f branch=gifpeel-release-publisher -f message="Initialize verified update metadata V$VERSION" -f content="$(base64 -w0 update.json)" >/dev/null
+          fi
+          echo "Static update feed refreshed for V$VERSION" >> "$GITHUB_STEP_SUMMARY"
