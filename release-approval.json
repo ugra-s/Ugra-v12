@@ -1,10 +1,10 @@
 {
   "mode": "publish",
-  "version_code": 37,
-  "source_branch": "gifpeel-release-v37",
-  "source_sha": "4d7d3b81b787dc6657f14b3689686df07bcc49dd",
-  "run_id": 49516842868,
-  "artifact_id": 16867467219,
-  "artifact_digest": "sha256:4c609530a31a3c4d55975071cc1165dc86ad95f123ebfb456b13f50ea9a0041e",
-  "release_notes": "V37 non-debuggable release preview; native updater retained."
+  "version_code": 38,
+  "source_branch": "gifpeel-release-v38",
+  "source_sha": "4e68aa5d221ebbb6c3af14a1743e7153b0e24579",
+  "run_id": 49525529174,
+  "artifact_id": 16872245484,
+  "artifact_digest": "sha256:5ad698399941573af04372da16419be5a316d664d2eb1267d17cbc42b7b9b299",
+  "release_notes": "V38 Studio Preview — adaptive colours, improved glass optics and presets, custom crop, draggable styled captions, pack organization, recent import links and static update feed support. Compilation and signing checks passed; device testing and Play Protect review are pending."
 }
