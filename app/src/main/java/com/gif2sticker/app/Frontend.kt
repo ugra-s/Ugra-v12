@@ -172,6 +172,9 @@ class Frontend {
         var activeAnimation by remember { mutableStateOf("None") }
         var peelBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
         var peelPreview by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        val importPeelBounds=remember{mutableStateMapOf<Int,androidx.compose.ui.geometry.Rect>()}
+        var peelImportIndex by remember{mutableIntStateOf(-1)}
+        var peelSeconds by remember { mutableFloatStateOf(prefs.getFloat("peel_seconds",2f).coerceIn(1f,3f)) }
         var peelSource by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         var peelOverlayOrigin by remember { mutableStateOf<Offset?>(null) }
         var rippleSeconds by remember { mutableFloatStateOf(prefs.getFloat("ripple_seconds",1.9f).coerceIn(.6f,2.8f)) }
@@ -340,7 +343,9 @@ class Frontend {
                     if(created>0 && tab==sourceTab){
                         // Bring the action pill into view after individual preview actions.
                         val scroll=if(fromStudio)studioScroll else importScroll
-                        if(!sourceVisible||sourceCenter.y>=libraryCenter.y-20f||sourceCenter.y<rootOrigin.y) scroll.animateScrollTo(scroll.maxValue)
+                        if(animationMode=="Sticker Peel"||animationMode=="Minimal"){
+                            if(scroll.value!=0)scroll.animateScrollTo(0)
+                        }else if(!sourceVisible||sourceCenter.y>=libraryCenter.y-20f||sourceCenter.y<rootOrigin.y) scroll.animateScrollTo(scroll.maxValue)
                         // Let the completed layout publish fresh button coordinates.
                         withFrameNanos { }
                         withFrameNanos { }
@@ -358,14 +363,18 @@ class Frontend {
                             try{
                                 if(activeAnimation=="Sticker Peel"||activeAnimation=="Minimal"){
                                     val texture=when(status){"Edited sticker saved"->File(a.cacheDir,"studio.webp");"Sticker saved to pack"->File(a.cacheDir,"sticker.webp");else->null}
-                                    peelSource=if(fromStudio)peelPreview else null
+                                    peelImportIndex=if(fromStudio)-1 else if(files.size<=1)0 else a.selectedMedia
+                                    val candidate=if(fromStudio)peelPreview else importPeelBounds[peelImportIndex]
+                                    peelSource=candidate?.takeIf{it.width>=48f&&it.height>=48f&&it.top>=rootOrigin.y&&it.bottom<=sourceCenter.y}
+                                    if(peelSource==null&&activeAnimation=="Sticker Peel")activeAnimation="Minimal"
                                     peelBitmap=if(texture!=null)withContext(Dispatchers.IO){runCatching{decodePeelSheet(texture)}.getOrNull()}else null
                                     if(peelBitmap==null)activeAnimation="Minimal"
+                                    withFrameNanos{};withFrameNanos{}
                                 }
                                 if(activeAnimation=="Liquid Transfer"&&(!enabled||waterShader==null))activeAnimation="Minimal"
-                                transfer.animateTo(1f,tween(durationMillis=when(activeAnimation){"Minimal"->420;"Sticker Peel"->1000;else->(rippleSeconds*1000).toInt()},easing=LinearEasing))
+                                transfer.animateTo(1f,tween(durationMillis=when(activeAnimation){"Minimal"->420;"Sticker Peel"->(peelSeconds*1000).toInt();else->(rippleSeconds*1000).toInt()},easing=LinearEasing))
                                 tab=2;previousMainTab=2
-                            }finally{peelBitmap=null;peelSource=null;peelOverlayOrigin=null;transferActive=false;activeAnimation="None"}
+                            }finally{peelBitmap=null;peelSource=null;peelOverlayOrigin=null;peelImportIndex=-1;transferActive=false;activeAnimation="None"}
                         }else{tab=2;previousMainTab=2}
                         pulse(if(status.contains("failed",true))3 else 2)
                     } else pulse(if(created==0||status.contains("failed",true))3 else 2)
@@ -452,7 +461,7 @@ class Frontend {
                                     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                                         val multi=files.size>1
                                         val gallery=if(multi)files else listOfNotNull(current)
-                                        if(gallery.isNotEmpty()) FrostedImportPanel(gallery,ink,surface,dark,enabled,!busy&&!transferActive){index ->
+                                        if(gallery.isNotEmpty()) FrostedImportPanel(gallery,ink,surface,dark,enabled,!busy&&!transferActive,hiddenIndex=if(transferActive&&peelBitmap!=null&&peelSource!=null&&peelOverlayOrigin!=null)peelImportIndex else -1,onBounds={index,bounds->if(bounds==null)importPeelBounds.remove(index)else importPeelBounds[index]=bounds}){index ->
                                             pulse()
                                             previewIndex=if(files.isEmpty())-1 else index
                                             if(multi&&(index!=a.selectedMedia||current==null))a.chooseMedia(index)
@@ -480,7 +489,7 @@ class Frontend {
                                     Box(Modifier.fillMaxWidth().height(288.dp).clip(previewShape).background(ink.copy(alpha=.06f)),contentAlignment=Alignment.Center){
                                         FrostBitmap(shown,Modifier.matchParentSize().composeBlur(22.dp))
                                         Box(Modifier.matchParentSize().background(surface.copy(alpha=.24f)))
-                                        Box(Modifier.size(268.dp).onGloballyPositioned{peelPreview=it.boundsInRoot()}.clip(RoundedCornerShape(12.dp)).background(if(rendered!=null||canvas==0)Color.Transparent else if(canvas==1)Color.Black else Color.White),contentAlignment=Alignment.Center){
+                                        Box(Modifier.size(268.dp).onGloballyPositioned{peelPreview=it.boundsInRoot()}.graphicsLayer{alpha=if(transferActive&&peelBitmap!=null&&peelSource!=null&&peelOverlayOrigin!=null)0f else 1f}.clip(RoundedCornerShape(12.dp)).background(if(rendered!=null||canvas==0)Color.Transparent else if(canvas==1)Color.Black else Color.White),contentAlignment=Alignment.Center){
                                             if(rendered!=null) Media(rendered,Modifier.fillMaxSize(),playing)
                                              else {
                                                  if(crop==3) CropMedia(shown,Modifier.fillMaxSize(),playing,zoom,cropX,cropY) else Media(shown,Modifier.fillMaxSize(),playing,crop)
@@ -639,6 +648,10 @@ class Frontend {
                                                 Spacer(Modifier.width(10.dp))
                                                 Column{Text(label,fontSize=14.sp);Text(listOf("Curl the actual sticker into the library","Original adjustable water ripple","Quick shrink and transfer","No save animation")[i],fontSize=11.sp,color=ink.copy(alpha=.65f))}
                                             }
+                                        }
+                                        if(animationMode=="Sticker Peel"){
+                                            Text("Peel duration · ${"%.1f".format(peelSeconds)} s",fontSize=13.sp)
+                                            UgraSlider(peelSeconds,{peelSeconds=it;prefs.edit().putFloat("peel_seconds",it).apply()},valueRange=1f..3f)
                                         }
                                         if(animationMode=="Liquid Transfer"){Text("Duration · ${"%.1f".format(rippleSeconds)} s",fontSize=13.sp);UgraSlider(rippleSeconds,{rippleSeconds=it;prefs.edit().putFloat("ripple_seconds",it).apply()},valueRange=.6f..2.8f);Text("Intensity · ${(rippleStrength*100).toInt()}%",fontSize=13.sp);UgraSlider(rippleStrength,{rippleStrength=it;prefs.edit().putFloat("ripple_strength",it).apply()},valueRange=.5f..1.5f)}
                                     }
@@ -943,21 +956,23 @@ private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispe
     bitmap?.let{Image(it,contentDescription=null,modifier=modifier,contentScale=if(fit)ContentScale.Fit else ContentScale.Crop,colorFilter=filter)}
 }
 
-@Composable private fun FrostedImportTile(file:File,index:Int,modifier:Modifier,ink:Color,surface:Color,dark:Boolean,frost:Boolean,tappable:Boolean,onTap:()->Unit){
+@Composable private fun FrostedImportTile(file:File,index:Int,modifier:Modifier,ink:Color,surface:Color,dark:Boolean,frost:Boolean,tappable:Boolean,hidden:Boolean,onBounds:(androidx.compose.ui.geometry.Rect?)->Unit,onTap:()->Unit){
+    val report by rememberUpdatedState(onBounds)
+    DisposableEffect(file,index){onDispose{report(null)}}
     val shape=RoundedCornerShape(12.dp)
-    Box(modifier.clip(shape).background(if(dark)Color(0xff28282a)else Color(0xffe5e5e7)).clickable(enabled=tappable,role=Role.Button,onClickLabel="Preview GIF ${index+1}",onClick=onTap).semantics{contentDescription="GIF ${index+1}"},contentAlignment=Alignment.Center){
+    Box(modifier.onGloballyPositioned{report(it.boundsInRoot())}.clip(shape).background(if(dark)Color(0xff28282a)else Color(0xffe5e5e7)).clickable(enabled=tappable,role=Role.Button,onClickLabel="Preview GIF ${index+1}",onClick=onTap).semantics{contentDescription="GIF ${index+1}"},contentAlignment=Alignment.Center){
         if(file.isFile){
             // The soft crop fills letterbox areas; the foreground remains fully fitted.
             if(frost){
                 FrostBitmap(file,Modifier.matchParentSize().composeBlur(14.dp))
                 Box(Modifier.matchParentSize().background(surface.copy(alpha=if(dark).24f else .18f)))
             }
-            Media(file,Modifier.fillMaxSize())
+            if(!hidden)Media(file,Modifier.fillMaxSize())
         }else Text("Preview unavailable",fontSize=11.sp,color=ink.copy(alpha=.70f),textAlign=androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
-@Composable private fun FrostedImportPanel(files:List<File>,ink:Color,surface:Color,dark:Boolean,frost:Boolean,tappable:Boolean,onTap:(Int)->Unit){
+@Composable private fun FrostedImportPanel(files:List<File>,ink:Color,surface:Color,dark:Boolean,frost:Boolean,tappable:Boolean,hiddenIndex:Int,onBounds:(Int,androidx.compose.ui.geometry.Rect?)->Unit,onTap:(Int)->Unit){
     val count=files.size
     val shape=RoundedCornerShape(22.dp)
     val gap=8.dp
@@ -983,7 +998,7 @@ private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispe
                     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(gap)){
                         files.indices.chunked(cols).forEach{row->
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(gap,Alignment.CenterHorizontally)){
-                                row.forEach{i->FrostedImportTile(files[i],i,Modifier.width(cell).height(tileHeight),ink,surface,dark,frost,tappable){onTap(i)}}
+                                row.forEach{i->FrostedImportTile(files[i],i,Modifier.width(cell).height(tileHeight),ink,surface,dark,frost,tappable,hiddenIndex==i,{bounds->onBounds(i,bounds)}){onTap(i)}}
                             }
                         }
                     }
@@ -992,9 +1007,9 @@ private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispe
                     LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(gap)){
                         items((0 until cols).toList()){col->
                             Column(Modifier.width(cell),verticalArrangement=Arrangement.spacedBy(gap)){
-                                FrostedImportTile(files[col],col,Modifier.fillMaxWidth().height(tileHeight),ink,surface,dark,frost,tappable){onTap(col)}
+                                FrostedImportTile(files[col],col,Modifier.fillMaxWidth().height(tileHeight),ink,surface,dark,frost,tappable,hiddenIndex==col,{bounds->onBounds(col,bounds)}){onTap(col)}
                                 val next=col+cols
-                                if(next<count)FrostedImportTile(files[next],next,Modifier.fillMaxWidth().height(tileHeight),ink,surface,dark,frost,tappable){onTap(next)}
+                                if(next<count)FrostedImportTile(files[next],next,Modifier.fillMaxWidth().height(tileHeight),ink,surface,dark,frost,tappable,hiddenIndex==next,{bounds->onBounds(next,bounds)}){onTap(next)}
                                 else Spacer(Modifier.height(tileHeight))
                             }
                         }
@@ -1339,23 +1354,23 @@ private fun peelEase(value:Float):Float {
         if(!target.x.isFinite()||!target.y.isFinite())return@Canvas
         val b=button-origin
         if(!b.x.isFinite()||!b.y.isFinite())return@Canvas
-        val visible=preview!=null && preview.width>=190.dp.toPx() && preview.height>=190.dp.toPx() &&
+        val visible=preview!=null && preview.width>=48f && preview.height>=48f &&
             preview.top>=origin.y && preview.bottom<=origin.y+size.height && preview.left>=origin.x && preview.right<=origin.x+size.width
         val from=if(visible && preview!=null)preview.center-origin else b-Offset(0f,62.dp.toPx())
         val baseSize=if(visible && preview!=null)minOf(preview.width,preview.height) else 112.dp.toPx()
         val t=progress.value.coerceIn(0f,1f)
-        val launch=if(minimal)peelEase(t)else peelEase((t-.23f)/.66f)
-        val reveal=peelEase(t/.12f)
-        val fade=1f-peelEase((t-.80f)/.17f)
+        val launch=if(minimal)peelEase(t)else peelEase((t-.50f)/.41f)
+        val reveal=if(visible)1f else peelEase(t/.08f)
+        val fade=1f-peelEase((t-.91f)/.09f)
         if(fade<=0f||reveal<=0f)return@Canvas
-        val curl=if(minimal)0f else peelEase(t/.30f)*(1f-peelEase((t-.37f)/.47f))
+        val curl=if(minimal)0f else peelEase(t/.43f)*(1f-peelEase((t-.57f)/.30f))
         val cx=from.x+(target.x-from.x)*launch
         val cy=from.y+(target.y-from.y)*launch-kotlin.math.sin(launch*Math.PI.toFloat())*42.dp.toPx()
-        val side=baseSize*(.93f+.07f*reveal)*(1f-.86f*launch)
+        val side=baseSize*(1f+.035f*curl)*(1f-.88f*launch)
         val rotation=-.22f*launch
         val cs=kotlin.math.cos(rotation)
         val sn=kotlin.math.sin(rotation)
-        val fold=2.02f-1.32f*curl
+        val fold=2.02f-1.42f*curl
         val root2=kotlin.math.sqrt(2f)
         val radius=.21f
         val alpha=(255f*reveal*fade).toInt().coerceIn(0,255)
@@ -1374,8 +1389,13 @@ private fun peelEase(value:Float):Float {
             val k=j*(n+1)+i
             points[k*2]=cx+side*(px*cs-py*sn)
             points[k*2+1]=cy+side*(px*sn+py*cs)
-            val shine=(255f*(1f-.34f*kotlin.math.sin(angle))).toInt().coerceIn(0,255)
+            val shine=(255f*(1f-.40f*kotlin.math.sin(angle))).toInt().coerceIn(0,255)
             colors[k]=android.graphics.Color.argb(alpha,shine,shine,shine)
+        }
+        if(!minimal&&curl>0f){
+            val center=Offset(cx+side*.10f*curl,cy+side*.12f*curl)
+            val shadowRadius=(side*.62f).coerceAtLeast(1f)
+            drawCircle(brush=Brush.radialGradient(listOf(Color.Black.copy(alpha=.28f*curl*fade),Color.Transparent),center=center,radius=shadowRadius),radius=shadowRadius,center=center)
         }
         drawContext.canvas.nativeCanvas.drawBitmapMesh(sheet,n,n,points,0,colors,0,paint)
     }
