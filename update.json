@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version_code": 41,
-  "size": 32687530,
-  "sha256": "d608a0b96bb2d86100096db2bbfa613ee088616e9a05a4353ee3580db59b44fd",
-  "notes": "Gifpeel 1.1.1 — by ugra. Refined Sticker Peel: two-second default, adjustable 1–3-second duration, preview-origin handoff, stronger curl and soft contact shadow. All other 1.1 features retained. Compilation, signing and numerical mesh checks passed; device testing and Play Protect review pending."
+  "version_code": 42,
+  "size": 32698506,
+  "sha256": "f88be18e914a7c86be81539228c71ac6b5730aff285383c82904f75fb7dab1c6",
+  "notes": "Gifpeel 1.1.2 — by ugra. Batch sticker peel animation with individual saved sticker images, staggered timing, preview handoff and failed-conversion exclusion. Existing 1.1.1 features retained. Compilation and signing verified; device testing and Play Protect review pending."
 }
