@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version_code": 38,
-  "size": 32587818,
-  "sha256": "0f0034f98de66f1f76f06bcd6ffbdd5e2707329fdc4d68e93939aa26eac30a69",
-  "notes": "V38 Studio Preview — adaptive colours, improved glass optics and presets, custom crop, draggable styled captions, pack organization, recent import links and static update feed support. Compilation and signing checks passed; device testing and Play Protect review are pending."
+  "version_code": 39,
+  "size": 32589018,
+  "sha256": "8bdcbb7a1161fabf89cba5857cc53dd9061f6fe28352050ca97e7c164d223367",
+  "notes": "Gifpeel 1.0 — by ugra. Subtle developer branding, redesigned About page, consolidated credits and public version 1.0. All V38 features retained. Build and signing verified; device testing and Play Protect review pending."
 }
