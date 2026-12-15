@@ -156,6 +156,10 @@ class Frontend {
         val backgroundModes = listOf("Glass","Plain","Media")
         var backgroundMode by remember { mutableStateOf(prefs.getString("background_v25","Glass")?.takeIf { it in backgroundModes } ?: "Glass") }
         var expandedPack by remember { mutableStateOf<String?>(null) }
+        var selectingPack by remember { mutableStateOf<String?>(null) }
+        val selectedStickers=remember{mutableStateListOf<File>()}
+        var bulkMoving by remember{mutableStateOf(false)}
+        LaunchedEffect(expandedPack){if(expandedPack!=selectingPack){selectingPack=null;selectedStickers.clear()}}
         var packSearchOpen by remember { mutableStateOf(false) }
         var packSearch by remember { mutableStateOf("") }
         var playing by remember { mutableStateOf(true) }
@@ -561,7 +565,39 @@ class Frontend {
                                             if(stickers.size>3)Text("+${stickers.size-3}",fontSize=12.sp,color=ink.copy(alpha=.68f))
                                         }
                                         AnimatedVisibility(expanded){Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                                            stickers.toList().chunked(4).forEach{r->Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){r.forEach{f->Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).clickable{pulse();detailPack=p;detail=f}){FrostBitmap(f,Modifier.fillMaxSize(),fit=true)}};repeat(4-r.size){Spacer(Modifier.weight(1f))}}}
+                                            val selecting=selectingPack==p.name
+                                             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                                                 Text(if(selecting)"${selectedStickers.size} selected" else "Hold and drag to reorder",Modifier.weight(1f),fontSize=11.sp,color=ink.copy(alpha=.65f))
+                                                 TextButton({pulse();if(selecting){selectingPack=null;selectedStickers.clear()}else{selectingPack=p.name;selectedStickers.clear()}},enabled=!busy){Text(if(selecting)"Done" else "Select")}
+                                             }
+                                             if(selecting)Row{
+                                                 TextButton({selectedStickers.clear();selectedStickers.addAll(stickers.toList())},enabled=!busy){Text("Select all")}
+                                                 TextButton({bulkMoving=true},enabled=!busy&&selectedStickers.isNotEmpty()&&packs.any{it!=p&&StickerProvider.stickers(it).size+selectedStickers.size<=30}){Text("Move selected")}
+                                             }
+                                             stickers.toList().chunked(4).forEach{r->Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                                                 r.forEach{f->key(f.absolutePath){
+                                                     var dragOffset by remember{mutableStateOf(Offset.Zero)}
+                                                     var held by remember{mutableStateOf(false)}
+                                                     val selected=f in selectedStickers
+                                                     Box(Modifier.weight(1f).aspectRatio(1f).graphicsLayer{translationX=dragOffset.x;translationY=dragOffset.y;scaleX=if(held)1.08f else 1f;scaleY=scaleX}
+                                                         .clip(RoundedCornerShape(12.dp)).then(if(selected)Modifier.border(2.dp,accent,RoundedCornerShape(12.dp))else Modifier)
+                                                         .clickable(enabled=!busy){pulse();if(selecting){if(selected)selectedStickers.remove(f)else selectedStickers.add(f)}else{detailPack=p;detail=f}}
+                                                         .then(if(!selecting&&!busy)Modifier.pointerInput(f,rev){
+                                                             detectDragGesturesAfterLongPress(onDragStart={held=true;dragOffset=Offset.Zero;pulse()},onDragCancel={held=false;dragOffset=Offset.Zero},onDragEnd={
+                                                                 val index=stickers.indexOf(f)
+                                                                 val step=size.width+4.dp.toPx()
+                                                                 val dx=kotlin.math.round(dragOffset.x/step).toInt();val dy=kotlin.math.round(dragOffset.y/step).toInt()
+                                                                 val col=(index%4+dx).coerceIn(0,3)
+                                                                 val target=((index/4+dy).coerceAtLeast(0)*4+col).coerceIn(0,stickers.lastIndex)
+                                                                 held=false;dragOffset=Offset.Zero;if(index>=0&&target!=index)a.reorderSticker(p,f,target-index)
+                                                             }){change,amount->change.consume();dragOffset+=amount}
+                                                         }else Modifier)){
+                                                         FrostBitmap(f,Modifier.fillMaxSize(),fit=true)
+                                                         if(selecting)Box(Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp).background(if(selected)accent else Color.Black.copy(alpha=.55f),CircleShape),contentAlignment=Alignment.Center){if(selected)Text("✓",fontSize=12.sp,color=if(dark)Color.Black else Color.White)}
+                                                     }
+                                                 }}
+                                                 repeat(4-r.size){Spacer(Modifier.weight(1f))}
+                                             }}
                                             Row{TextButton({pulse();a.activate(p)},enabled=!busy){Text("Use")};TextButton({pulse();namedPack=p;name=packDisplayName(p,packs);naming=true},enabled=!busy){Text("Rename")};TextButton({pulse();detailPack=p;detail=null;deleting=true},enabled=!busy){Text("Delete")}}
                                         }}
                                         if(stickers.size>=3)ClearBatchButton("Add to WhatsApp",4,ink,surface,!busy,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();a.sendPack(p)}
@@ -734,6 +770,15 @@ class Frontend {
                 confirmButton={TextButton({detail=null}){Text("Done")}},
                 dismissButton={TextButton({deleting=true},enabled=!busy){Text("Delete")}}
             )
+            if(bulkMoving)AlertDialog(onDismissRequest={bulkMoving=false},title={Text("Move selected stickers")},text={Column(Modifier.heightIn(max=320.dp).verticalScroll(rememberScrollState())){
+                val from=packs.firstOrNull{it.name==selectingPack}
+                packs.filter{it!=from&&StickerProvider.stickers(it).size+selectedStickers.size<=30}.forEach{p->
+                    Row(Modifier.fillMaxWidth().clickable(enabled=!busy&&from!=null){
+                        if(from!=null){a.moveStickers(from,selectedStickers.toList(),p);bulkMoving=false;selectingPack=null;selectedStickers.clear()}
+                    }.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){Text(packDisplayName(p,packs),Modifier.weight(1f));Text("${StickerProvider.stickers(p).size}/30",fontSize=12.sp)}
+                }
+                Text("Moves stickers with their audio. If a copy fails, remaining stickers stay in the original pack.",fontSize=12.sp)
+            }},confirmButton={TextButton({bulkMoving=false}){Text("Cancel")}})
             if(movingSticker&&detail!=null&&detailPack!=null)AlertDialog(
                 onDismissRequest={movingSticker=false},
                 title={Text("Move sticker to…")},
