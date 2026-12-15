@@ -310,7 +310,7 @@ class Frontend {
                                 val motionAllowed=runCatching{
                                     android.provider.Settings.Global.getFloat(a.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0f
                                 }.getOrDefault(true)
-                                if(textureFile!=null && motionAllowed && !(a.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode){
+                                if(textureFile!=null && motionAllowed && (a.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode!=true){
                                     peelSource=if(fromStudio)peelPreview else null
                                     peelBitmap=withContext(Dispatchers.IO){
                                         runCatching{decodePeelSheet(textureFile)}.getOrNull()
@@ -1153,7 +1153,7 @@ private fun peelEase(value:Float):Float {
             val v=j.toFloat()/n
             val d=((u+v-fold)/root2).coerceAtLeast(0f)
             // Keep the projected surface monotonic to prevent self-overlapping triangles.
-            val angle=(d/radius).coerceAtMost(1.48f)
+            val angle=(d/radius).coerceAtMost(1.35f)
             val rest=(d-radius*angle).coerceAtLeast(0f)
             val along=radius*kotlin.math.sin(angle)+rest*kotlin.math.cos(angle)
             val lift=radius*(1f-kotlin.math.cos(angle))+rest*kotlin.math.sin(angle)
