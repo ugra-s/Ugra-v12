@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version_code": 39,
-  "size": 32589018,
-  "sha256": "8bdcbb7a1161fabf89cba5857cc53dd9061f6fe28352050ca97e7c164d223367",
-  "notes": "Gifpeel 1.0 — by ugra. Subtle developer branding, redesigned About page, consolidated credits and public version 1.0. All V38 features retained. Build and signing verified; device testing and Play Protect review pending."
+  "version_code": 40,
+  "size": 32674986,
+  "sha256": "d5372bc928d54e257142c50cdfb9b63764ad562ff5e9d807add08e211a3defe1",
+  "notes": "Gifpeel 1.1 — by ugra. Sticker Peel, Liquid Transfer, Minimal and None save animations; smoother adaptive colours and navigation; Studio undo/redo/reset, caption rotation and custom colours; library multi-select, bulk move and drag reorder; static library thumbnails for lower rendering load; public version labels in updater. Compilation and signing verified; real-device testing and Play Protect review pending."
 }
