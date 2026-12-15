@@ -27,7 +27,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-private data class AvailableRelease(val code:Long,val notes:String,val size:Long,val page:String,val digest:String)
+private data class AvailableRelease(val code:Long,val notes:String,val size:Long,val page:String,val digest:String,val publicVersion:String="")
 private const val REPO="ugra-s/Ugra-v12"
 private const val PREFIX="gifpeel-stable-"
 private const val STATIC_FEED="https://raw.githubusercontent.com/ugra-s/Ugra-v12/gifpeel-release-publisher/update.json"
@@ -44,6 +44,8 @@ private fun staticRelease(current:Long):Pair<Boolean,AvailableRelease?>{
     val conn=URL(STATIC_FEED).openConnection() as HttpURLConnection
     try{
         conn.instanceFollowRedirects=false;conn.connectTimeout=8000;conn.readTimeout=8000
+        conn.useCaches=false
+        conn.setRequestProperty("Cache-Control","no-cache")
         conn.setRequestProperty("Accept","application/json")
         conn.setRequestProperty("User-Agent","Gifpeel-update-notifications")
         if(conn.responseCode!=200)return false to null
@@ -52,7 +54,7 @@ private fun staticRelease(current:Long):Pair<Boolean,AvailableRelease?>{
         val code=json.optLong("version_code",-1);val size=json.optLong("size",-1)
         val digest=json.optString("sha256")
         check(code>0&&size in 1L..209715200L&&digest.matches(Regex("[a-fA-F0-9]{64}"))){"Invalid update feed"}
-        val release=if(code>current)AvailableRelease(code,json.optString("notes").take(3000),size,"https://github.com/$REPO/releases/tag/$PREFIX$code","sha256:"+digest)else null
+        val release=if(code>current)AvailableRelease(code,json.optString("notes").take(3000),size,"https://github.com/$REPO/releases/tag/$PREFIX$code","sha256:"+digest,json.optString("version_name").take(30))else null
         return true to release
     }finally{conn.disconnect()}
 }
@@ -98,7 +100,7 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
                 val asset=assets.getJSONObject(j)
                 val size=asset.optLong("size")
                 if(asset.optString("name")!="Gifpeel.apk"||asset.optString("state")!="uploaded"||size !in 1L..209715200L)continue
-                best=AvailableRelease(code,release.optString("body").take(3000),size,"https://github.com/$REPO/releases/tag/$tag",asset.optString("digest",""))
+                best=AvailableRelease(code,release.optString("body").take(3000),size,"https://github.com/$REPO/releases/tag/$tag",asset.optString("digest",""),release.optString("name").removePrefix("Gifpeel ").takeIf{it.contains('.')}.orEmpty())
             }
         }
         if(list.length()<50)break
@@ -295,7 +297,7 @@ private fun openInstaller(a:MainActivity,file:File){
     val release=result
     if(offer&&release!=null)AlertDialog(
         onDismissRequest={if(!downloading){offer=false;close()}},
-        title={Text("Update available · V${release.code}")},
+        title={Text("Update available · "+(release.publicVersion.takeIf{it.matches(Regex("[0-9]+[.][0-9]+([.][0-9]+)?"))}?:Regex("^Gifpeel ([0-9]+[.][0-9]+(?:[.][0-9]+)?)").find(release.notes)?.groupValues?.get(1)?:"V${release.code}"))},
         text={
             Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Text(String.format(Locale.ROOT,"%.1f MB",release.size/1048576.0))
