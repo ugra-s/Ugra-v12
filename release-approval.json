@@ -1,5 +1,5 @@
 {
-  "mode": "verify",
+  "mode": "publish",
   "version_code": 37,
   "source_branch": "gifpeel-release-v37",
   "source_sha": "4d7d3b81b787dc6657f14b3689686df07bcc49dd",
