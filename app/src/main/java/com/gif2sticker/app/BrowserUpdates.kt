@@ -3,6 +3,14 @@ package com.gif2sticker.app
 import android.content.Intent
 import android.net.Uri
 import android.content.Context
+import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import java.io.File
+import java.security.MessageDigest
+import java.util.Locale
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,7 +26,7 @@ import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 
-private data class AvailableRelease(val code:Long,val notes:String,val size:Long,val page:String)
+private data class AvailableRelease(val code:Long,val notes:String,val size:Long,val page:String,val digest:String)
 private const val REPO="ugra-s/Ugra-v12"
 private const val PREFIX="gifpeel-stable-"
 private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Dispatchers.IO){
@@ -50,7 +58,7 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
                 val asset=assets.getJSONObject(j)
                 val size=asset.optLong("size")
                 if(asset.optString("name")!="Gifpeel.apk"||asset.optString("state")!="uploaded"||size !in 1L..209715200L)continue
-                best=AvailableRelease(code,release.optString("body").take(3000),size,"https://github.com/$REPO/releases/tag/$tag")
+                best=AvailableRelease(code,release.optString("body").take(3000),size,"https://github.com/$REPO/releases/tag/$tag",asset.optString("digest",""))
             }
         }
         if(list.length()<50)break
@@ -58,7 +66,104 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
     best
 }
 
-/** Only checks public metadata. Browser and Android handle downloads/installations. */
+private const val CERT="04d9a0b92cacd7acc1b7ca103eba2b637ccdafd58d25f24d284ecacb77178e59"
+private const val LIMIT=209715200L
+private fun hex(bytes:ByteArray)=bytes.joinToString(""){String.format(Locale.ROOT,"%02x",it.toInt() and 255)}
+private fun updateFolder(a:MainActivity)=File(a.cacheDir,"verified_updates")
+private fun verifyUpdate(a:MainActivity,file:File,release:AvailableRelease){
+    check(file.length()==release.size){"Incorrect APK size"}
+    val pm=a.packageManager
+    val archive=pm.getPackageArchiveInfo(file.absolutePath,PackageManager.GET_SIGNING_CERTIFICATES)
+        ?: error("Invalid APK")
+    val installed=pm.getPackageInfo(a.packageName,PackageManager.GET_SIGNING_CERTIFICATES)
+    check(archive.packageName==a.packageName && archive.longVersionCode==release.code &&
+        archive.longVersionCode>installed.longVersionCode){"Incorrect package or version"}
+    val current=installed.signingInfo?.apkContentsSigners?.map{hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray()))}
+    val candidate=archive.signingInfo?.apkContentsSigners?.map{hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray()))}
+    check(current==listOf(CERT)&&candidate==current){"Signing certificate mismatch"}
+    if(release.digest.startsWith("sha256:")){
+        val hash=MessageDigest.getInstance("SHA-256")
+        file.inputStream().use{input->val b=ByteArray(65536);while(true){val n=input.read(b);if(n<0)break;hash.update(b,0,n)}}
+        check(hex(hash.digest()).equals(release.digest.removePrefix("sha256:"),true)){"Checksum mismatch"}
+    }
+}
+private fun allowedDownload(url:URL):Boolean=
+    url.protocol=="https" && url.userInfo==null && (url.port==-1||url.port==443) &&
+        url.host in setOf("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com","github-releases.githubusercontent.com")
+
+private suspend fun downloadUpdate(a:MainActivity,release:AvailableRelease,progress:suspend (Long)->Unit):File=withContext(Dispatchers.IO){
+    val directory=updateFolder(a)
+    check(directory.isDirectory||directory.mkdirs()){"Cannot create update cache"}
+    val final=File(directory,"Gifpeel-${release.code}.apk")
+    val temporary=File(directory,"Gifpeel-${release.code}.part.apk")
+    temporary.delete()
+    directory.listFiles()?.filter{it.isFile&&it!=final&&it!=temporary}?.forEach{it.delete()}
+    if(final.exists()){
+        if(runCatching{verifyUpdate(a,final,release)}.isSuccess){progress(release.size);return@withContext final}
+        final.delete()
+    }
+    var connection:HttpURLConnection?=null
+    try{
+        var url=URL("https://github.com/$REPO/releases/download/$PREFIX${release.code}/Gifpeel.apk")
+        for(attempt in 0..5){
+            ensureActive()
+            check(allowedDownload(url)){"Unexpected download server"}
+            val conn=url.openConnection() as HttpURLConnection
+            connection=conn
+            conn.instanceFollowRedirects=false
+            conn.connectTimeout=15000
+            conn.readTimeout=15000
+            conn.setRequestProperty("User-Agent","Gifpeel-update-download")
+            conn.setRequestProperty("Accept-Encoding","identity")
+            val status=conn.responseCode
+            if(status==200)break
+            val next=conn.getHeaderField("Location")
+            conn.disconnect();connection=null
+            check(status in 300..399 && !next.isNullOrBlank()){"Download failed (HTTP $status)"}
+            url=URL(url,next)
+        }
+        val conn=connection?:error("Too many redirects")
+        check(conn.responseCode==200){"Download unavailable"}
+        val announced=conn.contentLengthLong
+        check(announced<0||announced==release.size){"Unexpected download size"}
+        var received=0L
+        var reported=-1L
+        conn.inputStream.use{input->
+            temporary.outputStream().use{output->
+                val buffer=ByteArray(65536)
+                while(true){
+                    ensureActive()
+                    val n=input.read(buffer)
+                    if(n<0)break
+                    received+=n
+                    check(received<=release.size&&received<=LIMIT){"Download exceeded expected size"}
+                    output.write(buffer,0,n)
+                    val percent=received*100/release.size
+                    if(percent!=reported){reported=percent;progress(received)}
+                }
+            }
+        }
+        ensureActive()
+        check(received==release.size){"Download incomplete"}
+        verifyUpdate(a,temporary,release)
+        ensureActive()
+        check(temporary.renameTo(final)){"Could not save verified APK"}
+        progress(received)
+        final
+    }finally{
+        connection?.disconnect()
+        temporary.delete()
+    }
+}
+private fun openInstaller(a:MainActivity,file:File){
+    val uri=FileProvider.getUriForFile(a,a.packageName+".updates",file)
+    a.startActivity(Intent(Intent.ACTION_VIEW).apply{
+        setDataAndType(uri,"application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    })
+}
+
+/** Uses the public approved release feed, without GitHub credentials or silent installs. */
 @Composable internal fun BrowserUpdateControls(a:MainActivity, show:Boolean, close:()->Unit){
     val scope=rememberCoroutineScope()
     val prefs=remember(a){a.getSharedPreferences("browser_updates",Context.MODE_PRIVATE)}
@@ -67,30 +172,66 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
     var result by remember{mutableStateOf<AvailableRelease?>(null)}
     var message by remember{mutableStateOf("")}
     var offer by remember{mutableStateOf(false)}
+    var downloading by remember{mutableStateOf(false)}
+    var received by remember{mutableLongStateOf(0L)}
+    var readyFile by remember{mutableStateOf<File?>(null)}
+    var downloadJob by remember{mutableStateOf<Job?>(null)}
+    var installMessage by remember{mutableStateOf("")}
     val installed=remember(a){a.packageManager.getPackageInfo(a.packageName,0)}
-    fun check(manual:Boolean){
-        if(checking)return
+    fun check(){
+        if(checking||downloading)return
         checking=true;message=""
         scope.launch{
             try{
-                result=findRelease(installed.longVersionCode)
-                if(result!=null){offer=true}
+                val found=findRelease(installed.longVersionCode)
+                if(result?.code!=found?.code){readyFile=null;received=0;installMessage=""}
+                result=found
+                if(found!=null)offer=true
                 else message="You’re up to date. No newer approved release found."
             }catch(e:CancellationException){throw e}
             catch(e:Exception){message="Could not check for updates. Try again later."}
             finally{checking=false}
         }
     }
+    fun start(release:AvailableRelease){
+        if(downloading)return
+        downloading=true;received=0;readyFile=null;installMessage=""
+        downloadJob=scope.launch{
+            try{
+                readyFile=downloadUpdate(a,release){bytes->withContext(Dispatchers.Main){received=bytes}}
+                installMessage="Download verified. Ready to install."
+            }catch(e:CancellationException){installMessage="Download cancelled.";throw e}
+            catch(e:Exception){installMessage="Update could not be verified or downloaded. Existing app unchanged."}
+            finally{downloading=false;downloadJob=null}
+        }
+    }
+    fun install(release:AvailableRelease,file:File){
+        if(!a.packageManager.canRequestPackageInstalls()){
+            installMessage="Allow installations from Gifpeel in Android settings, then return and tap Install update."
+            runCatching{a.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.packageName)))}
+                .onFailure{installMessage="Could not open installation settings."}
+            return
+        }
+        downloading=true;installMessage="Verifying APK…"
+        scope.launch{
+            try{
+                withContext(Dispatchers.IO){verifyUpdate(a,file,release)}
+                openInstaller(a,file)
+                installMessage="Complete installation in Android. Play Protect remains enabled."
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){installMessage="Installation could not start. Download the update again.";readyFile=null;file.delete()}
+            finally{downloading=false}
+        }
+    }
     LaunchedEffect(Unit){
-        // Remove any legacy updater credential left by V33.
         withContext(Dispatchers.IO){
             a.getSharedPreferences("private_updater",Context.MODE_PRIVATE).edit().clear().apply()
             runCatching{java.security.KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry("gifpeel.updates.readonly")}}
             Unit
         }
-        if(automatic)check(false)
+        if(automatic)check()
     }
-    if(show && !offer)AlertDialog(
+    if(show&&!offer)AlertDialog(
         onDismissRequest=close,
         title={Text("Software updates")},
         text={
@@ -102,28 +243,36 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
                 }
                 if(checking){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Checking for updates…")}
                 if(message.isNotBlank())Text(message)
-                Text("No account or access token required. Downloads open in your browser.",style=MaterialTheme.typography.bodySmall)
+                Text("Download updates here. Android confirms installation. No account or token required.",style=MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton={TextButton(onClick={check(true)},enabled=!checking){Text("Check for updates")}},
+        confirmButton={TextButton(onClick={check()},enabled=!checking){Text("Check for updates")}},
         dismissButton={TextButton(onClick=close){Text("Close")}}
     )
     val release=result
     if(offer&&release!=null)AlertDialog(
-        onDismissRequest={offer=false;close()},
+        onDismissRequest={if(!downloading){offer=false;close()}},
         title={Text("Update available · V${release.code}")},
         text={
-            Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Text(String.format(java.util.Locale.ROOT,"%.1f MB",release.size/1048576.0))
-                Text(release.notes.ifBlank{"A new Gifpeel build is available."},modifier=Modifier.heightIn(max=200.dp).verticalScroll(rememberScrollState()))
-                Text("Download from the official release page. Android and Play Protect handle installation.",style=MaterialTheme.typography.bodySmall)
+            Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Text(String.format(Locale.ROOT,"%.1f MB",release.size/1048576.0))
+                Text(release.notes.ifBlank{"A new Gifpeel build is available."},modifier=Modifier.heightIn(max=160.dp).verticalScroll(rememberScrollState()))
+                if(downloading&&readyFile==null){
+                    val fraction=(received.toFloat()/release.size.toFloat()).coerceIn(0f,1f)
+                    LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth())
+                    Text(if(received==release.size)"Verifying update…" else String.format(Locale.ROOT,"%.1f / %.1f MB · %d%%",received/1048576.0,release.size/1048576.0,(fraction*100).toInt()))
+                }
+                if(installMessage.isNotBlank())Text(installMessage,style=MaterialTheme.typography.bodySmall)
+                Text("Only approved, correctly signed updates can be installed. Android and Play Protect still review installation.",style=MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton={TextButton(onClick={
-            offer=false;close()
-            runCatching{a.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(release.page)))}
-                .onFailure{android.widget.Toast.makeText(a,"No browser available.",android.widget.Toast.LENGTH_SHORT).show()}
-        }){Text("Open download")}},
-        dismissButton={TextButton(onClick={offer=false;close()}){Text("Later")}}
+        confirmButton={TextButton(enabled=!downloading,onClick={
+            val file=readyFile
+            if(file!=null)install(release,file) else start(release)
+        }){Text(if(readyFile!=null)"Install update" else "Download update")}},
+        dismissButton={
+            if(downloading&&downloadJob!=null)TextButton(onClick={downloadJob?.cancel()}){Text("Cancel download")}
+            else if(!downloading)TextButton(onClick={offer=false;close()}){Text("Later")}
+        }
     )
 }
