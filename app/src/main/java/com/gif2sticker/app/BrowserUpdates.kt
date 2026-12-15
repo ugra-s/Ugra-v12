@@ -5,6 +5,8 @@ import android.net.Uri
 import android.content.Context
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -42,7 +44,7 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
             val tag=release.optString("tag_name")
             if(release.optBoolean("draft")||release.optBoolean("prerelease")||!tag.startsWith(PREFIX))continue
             val code=tag.removePrefix(PREFIX).toLongOrNull()?:continue
-            if(tag!=PREFIX+code||code<=current||code<=(best?.code?:0))continue
+            if(tag!=PREFIX+code||code<=current||code<=(best?.code?:0L))continue
             val assets=release.optJSONArray("assets")?:continue
             for(j in 0 until assets.length()){
                 val asset=assets.getJSONObject(j)
@@ -113,7 +115,7 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
         text={
             Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Text(String.format(java.util.Locale.ROOT,"%.1f MB",release.size/1048576.0))
-                Text(release.notes.ifBlank{"A new Gifpeel build is available."},modifier=Modifier.heightIn(max=200.dp).then(Modifier))
+                Text(release.notes.ifBlank{"A new Gifpeel build is available."},modifier=Modifier.heightIn(max=200.dp).verticalScroll(rememberScrollState()))
                 Text("Download from the official release page. Android and Play Protect handle installation.",style=MaterialTheme.typography.bodySmall)
             }
         },
