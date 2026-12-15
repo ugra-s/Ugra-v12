@@ -1,5 +1,18 @@
 name: Build V12 preview
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      publish_public:
+        description: "Publish a tested APK publicly (anyone can download)"
+        type: boolean
+        default: false
+      release_notes:
+        description: "Release notes"
+        type: string
+        default: "Gifpeel update"
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -83,24 +96,33 @@ jobs:
           printf '%s\n' "$CERT" | grep -Ei 'certificate SHA-256 digest: 04d9a0b92cacd7acc1b7ca103eba2b637ccdafd58d25f24d284ecacb77178e59([[:space:]]|$)'
       - uses: actions/upload-artifact@v4
         with:
-          name: GIF2Sticker-V28-Studio-APK
+          name: Gifpeel-V34-Browser-Updates-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Publish verified APK to private mobile releases
-        if: github.ref == 'refs/heads/main'
-        continue-on-error: true
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_public && github.ref == 'refs/heads/gifpeel-browser-updates'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Gifpeel-V34-Browser-Updates-APK
+          path: release
+      - name: Publish explicitly approved public build
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.UGRA_UPDATES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::Mobile publication not configured; laptop artifact remains available."
-            exit 0
-          fi
-          DEST="ugra-s/Ugra-Updates"
-          TAG="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/Ugra.apk"
-          gh release create "$TAG" "$RUNNER_TEMP/Ugra.apk" --repo "$DEST" --target main --title "Ugra preview $GITHUB_RUN_NUMBER" --notes "Verified debug-signed APK. Source commit: $GITHUB_SHA. Branch: $GITHUB_REF_NAME." --latest
-# Private mobile distribution authorization configured.
+          APK="release/app-debug.apk"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | grep -F "name='com.ugra.gifstudio12'"
+          VERSION="$(printf '%s\n' "$BADGING" | grep '^package:' | grep -o "versionCode='[0-9]*'" | cut -d "'" -f2)"
+          [[ "$VERSION" =~ ^[0-9]+$ ]]
+          cp "$APK" release/Gifpeel.apk
+          gh release create "gifpeel-stable-$VERSION" release/Gifpeel.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Gifpeel $VERSION" --notes "$RELEASE_NOTES"
