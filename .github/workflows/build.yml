@@ -1,5 +1,16 @@
 name: Build V12 preview
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      publish_stable:
+        description: "Publish this tested build to the PRIVATE Gifpeel stable feed"
+        type: boolean
+        default: false
+      release_notes:
+        description: "Release notes"
+        type: string
+        default: "Private Gifpeel update"
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -83,7 +94,7 @@ jobs:
           printf '%s\n' "$CERT" | grep -Ei 'certificate SHA-256 digest: 04d9a0b92cacd7acc1b7ca103eba2b637ccdafd58d25f24d284ecacb77178e59([[:space:]]|$)'
       - uses: actions/upload-artifact@v4
         with:
-          name: GIF2Sticker-V28-Studio-APK
+          name: Gifpeel-private-updater-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -104,3 +115,22 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/Ugra.apk"
           gh release create "$TAG" "$RUNNER_TEMP/Ugra.apk" --repo "$DEST" --target main --title "Ugra preview $GITHUB_RUN_NUMBER" --notes "Verified debug-signed APK. Source commit: $GITHUB_SHA. Branch: $GITHUB_REF_NAME." --latest
 # Private mobile distribution authorization configured.
+
+      - name: Publish approved Gifpeel stable update privately
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_stable && github.ref == 'refs/heads/gifpeel-private-updater'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.UGRA_UPDATES_TOKEN }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | grep -F "name='com.ugra.gifstudio12'"
+          VERSION="$(printf '%s\n' "$BADGING" | grep '^package:' | grep -o "versionCode='[0-9]*'" | cut -d "'" -f2)"
+          [[ "$VERSION" =~ ^[0-9]+$ ]]
+          DEST="ugra-s/Ugra-Updates"
+          cp "$APK" "$RUNNER_TEMP/Gifpeel.apk"
+          gh release create "gifpeel-stable-$VERSION" "$RUNNER_TEMP/Gifpeel.apk" --repo "$DEST" --target main --title "Gifpeel stable $VERSION" --notes "$RELEASE_NOTES" --latest
