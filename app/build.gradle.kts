@@ -11,8 +11,19 @@ android {
         minSdk = 33
         ndk { abiFilters += "arm64-v8a" }
         targetSdk = 34
-        versionCode = 12
-        versionName = "12.0-preview"
+        versionCode = 30
+        versionName = "2.0-recovery"
+    }
+    signingConfigs {
+        getByName("debug") {
+            val explicitKey = System.getenv("UGRA_SIGNING_KEY_PATH")
+            if (!explicitKey.isNullOrBlank()) {
+                storeFile = file(explicitKey)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/libgifffmpeg.so" } }
     buildFeatures { compose = true }
