@@ -39,6 +39,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.Role
@@ -160,7 +163,13 @@ class Frontend {
         var tool by remember { mutableIntStateOf(0) }
         var link by remember { mutableStateOf(initial) }
         var mode by remember { mutableStateOf(prefs.getString("mode","Dark") ?: "Dark") }
-        var rippleEnabled by remember { mutableStateOf(prefs.getBoolean("ripple_enabled",true)) }
+        val animationModes=listOf("Sticker Peel","Liquid Transfer","Minimal","None")
+        var animationMode by remember { mutableStateOf(prefs.getString("save_animation",null)?.takeIf{it in animationModes} ?: if(prefs.getBoolean("ripple_enabled",true))"Sticker Peel" else "None") }
+        var activeAnimation by remember { mutableStateOf("None") }
+        var peelBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+        var peelPreview by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        var peelSource by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        var peelOverlayOrigin by remember { mutableStateOf<Offset?>(null) }
         var rippleSeconds by remember { mutableFloatStateOf(prefs.getFloat("ripple_seconds",1.9f).coerceIn(.6f,2.8f)) }
         var rippleStrength by remember { mutableFloatStateOf(prefs.getFloat("ripple_strength",1f).coerceIn(.5f,1.5f)) }
         var refraction by remember { mutableFloatStateOf(prefs.getFloat("refraction",22f)) }
@@ -229,13 +238,14 @@ class Frontend {
             if(!transferActive){if(settingsPage!=0)settingsPage=0 else tab=previousMainTab}
         }
         val palette=sampled?.takeIf{adaptive&&mode!="AMOLED"&&backgroundMode!="Plain"}
-        val lower=palette?.let{lerp(base,it,if(dark).32f else .20f)}?:base
+        val lower by animateColorAsState(palette?.let{lerp(base,it,if(dark).32f else .20f)}?:base,tween(450),label="adaptive background")
         val accent = if(dark) Color(0xffdedee4) else Color(0xff44464d)
-        val surface = if(mode=="AMOLED") Color.Black else palette?.let{lerp(if(dark)Color(0xff18181c) else Color.White,it,if(dark).16f else .09f)}?:if(dark) Color(0xff18181c) else Color.White
+        val surface by animateColorAsState(if(mode=="AMOLED") Color.Black else palette?.let{lerp(if(dark)Color(0xff18181c) else Color.White,it,if(dark).16f else .09f)}?:if(dark) Color(0xff18181c) else Color.White,tween(450),label="adaptive surface")
         val backdrop = rememberLayerBackdrop()
         // A distinct, background-only layer: in-content lenses never sample themselves.
         val controlBackdrop = rememberLayerBackdrop()
-        val backgroundBrush = Brush.verticalGradient(listOf(base,palette?.let{lerp(base,it,if(dark).24f else .14f)}?:base,lower))
+        val middle by animateColorAsState(palette?.let{lerp(base,it,if(dark).24f else .14f)}?:base,tween(450),label="adaptive middle")
+        val backgroundBrush = remember(base,middle,lower){Brush.verticalGradient(listOf(base,middle,lower))}
         val opticalMode = if(mode=="AMOLED") "Plain" else if(tab==0) backgroundMode else if(backgroundMode=="Glass") "Glass" else "Plain"
         val opticalMedia = current ?: files.firstOrNull()
         val importDock = tab==0 && (files.size>1 || current!=null)
@@ -316,13 +326,26 @@ class Frontend {
                         if(tab!=sourceTab)return@LaunchedEffect
                         val start=sourceCenter-rootOrigin
                         val end=libraryCenter-rootOrigin
-                        if(rippleEnabled&&enabled&&waterShader!=null&&sourceVisible&&start.x.isFinite()&&start.y.isFinite()&&end.x.isFinite()&&end.y.isFinite()&&end.y>start.y+8f){
+                        val motionAllowed=runCatching{android.provider.Settings.Global.getFloat(a.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0f}.getOrDefault(true)
+                        val lowPower=(a.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isPowerSaveMode==true
+                        val valid=sourceVisible&&start.x.isFinite()&&start.y.isFinite()&&end.x.isFinite()&&end.y.isFinite()&&end.y>start.y+8f
+                        if(animationMode!="None"&&motionAllowed&&valid){
                             transferStart=start;transferEnd=end
                             transfer.snapTo(0f)
+                            activeAnimation=if(lowPower)"Minimal" else animationMode
                             transferActive=true
-                            try { transfer.animateTo(1f,tween(durationMillis=(rippleSeconds*1000).toInt(),easing=LinearEasing));tab=2;previousMainTab=2 }
-                            finally { transferActive=false }
-                        } else {tab=2;previousMainTab=2}
+                            try{
+                                if(activeAnimation=="Sticker Peel"||activeAnimation=="Minimal"){
+                                    val texture=when(status){"Edited sticker saved"->File(a.cacheDir,"studio.webp");"Sticker saved to pack"->File(a.cacheDir,"sticker.webp");else->null}
+                                    peelSource=if(fromStudio)peelPreview else null
+                                    peelBitmap=if(texture!=null)withContext(Dispatchers.IO){runCatching{decodePeelSheet(texture)}.getOrNull()}else null
+                                    if(peelBitmap==null)activeAnimation="Minimal"
+                                }
+                                if(activeAnimation=="Liquid Transfer"&&(!enabled||waterShader==null))activeAnimation="Minimal"
+                                transfer.animateTo(1f,tween(durationMillis=when(activeAnimation){"Minimal"->420;"Sticker Peel"->1000;else->(rippleSeconds*1000).toInt()},easing=LinearEasing))
+                                tab=2;previousMainTab=2
+                            }finally{peelBitmap=null;peelSource=null;peelOverlayOrigin=null;transferActive=false;activeAnimation="None"}
+                        }else{tab=2;previousMainTab=2}
                         pulse(if(status.contains("failed",true))3 else 2)
                     } else pulse(if(created==0||status.contains("failed",true))3 else 2)
                 } else pulse(if(status.startsWith("Error",true)||status.contains("failed",true))3 else 2)
@@ -339,7 +362,7 @@ class Frontend {
             CompositionLocalProvider(LocalContentColor provides ink) {
             BrowserUpdateControls(a,updatesOpen){updatesOpen=false}
             Box(Modifier.fillMaxSize().onGloballyPositioned { rootOrigin=it.positionInRoot() }.graphicsLayer {
-                renderEffect=if(transferActive&&enabled&&waterShader!=null) runCatching {
+                renderEffect=if(transferActive&&activeAnimation=="Liquid Transfer"&&enabled&&waterShader!=null) runCatching {
                     waterShader.setFloatUniform("progress",transfer.value)
                     waterShader.setFloatUniform("intensity",rippleStrength)
                     waterShader.setFloatUniform("origin",transferStart.x,transferStart.y)
@@ -436,7 +459,7 @@ class Frontend {
                                     Box(Modifier.fillMaxWidth().height(288.dp).clip(previewShape).background(ink.copy(alpha=.06f)),contentAlignment=Alignment.Center){
                                         FrostBitmap(shown,Modifier.matchParentSize().composeBlur(22.dp))
                                         Box(Modifier.matchParentSize().background(surface.copy(alpha=.24f)))
-                                        Box(Modifier.size(268.dp).clip(RoundedCornerShape(12.dp)).background(if(rendered!=null||canvas==0)Color.Transparent else if(canvas==1)Color.Black else Color.White),contentAlignment=Alignment.Center){
+                                        Box(Modifier.size(268.dp).onGloballyPositioned{peelPreview=it.boundsInRoot()}.clip(RoundedCornerShape(12.dp)).background(if(rendered!=null||canvas==0)Color.Transparent else if(canvas==1)Color.Black else Color.White),contentAlignment=Alignment.Center){
                                             if(rendered!=null) Media(rendered,Modifier.fillMaxSize(),playing)
                                              else {
                                                  if(crop==3) CropMedia(shown,Modifier.fillMaxSize(),playing,zoom,cropX,cropY) else Media(shown,Modifier.fillMaxSize(),playing,crop)
@@ -492,7 +515,7 @@ class Frontend {
 
                             }
                             2 -> {
-                                val total=packs.sumOf{StickerProvider.stickers(it).size}
+                                val total=remember(rev,packs){packs.sumOf{StickerProvider.stickers(it).size}}
                                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                     Text("${packs.size} pack${if(packs.size==1)"" else "s"} · $total sticker${if(total==1)"" else "s"}",Modifier.weight(1f),fontSize=12.sp,color=ink.copy(alpha=.66f))
                                     SmallGlassIcon(7,ink,surface,dark,enabled,"Search packs"){pulse();packSearchOpen=!packSearchOpen;if(!packSearchOpen)packSearch=""}
@@ -502,7 +525,7 @@ class Frontend {
                                 if(packs.isEmpty()&&!busy)EmptyPanel(surface,2,"Your collection starts here","Create a pack and add at least three stickers to send it to WhatsApp.")
                                 if(packs.isNotEmpty()&&packs.none{packDisplayName(it,packs).contains(packSearch,true)})Text("No matching packs",fontSize=14.sp,color=ink.copy(alpha=.66f),modifier=Modifier.padding(16.dp))
                                 packs.filter{packDisplayName(it,packs).contains(packSearch,true)}.forEach{p->
-                                    val stickers=StickerProvider.stickers(p)
+                                    val stickers=remember(p,rev){StickerProvider.stickers(p)}
                                     val expanded=expandedPack==p.name
                                     FrostGroup(surface,dark,enabled){
                                         Row(Modifier.fillMaxWidth().clickable{pulse();expandedPack=if(expanded)null else p.name}.heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically){
@@ -514,7 +537,7 @@ class Frontend {
                                             if(stickers.size>3)Text("+${stickers.size-3}",fontSize=12.sp,color=ink.copy(alpha=.68f))
                                         }
                                         AnimatedVisibility(expanded){Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                                            stickers.toList().chunked(4).forEach{r->Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){r.forEach{f->Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).clickable{pulse();detailPack=p;detail=f}){Media(f,Modifier.fillMaxSize())}};repeat(4-r.size){Spacer(Modifier.weight(1f))}}}
+                                            stickers.toList().chunked(4).forEach{r->Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){r.forEach{f->Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(12.dp)).clickable{pulse();detailPack=p;detail=f}){FrostBitmap(f,Modifier.fillMaxSize(),fit=true)}};repeat(4-r.size){Spacer(Modifier.weight(1f))}}}
                                             Row{TextButton({pulse();a.activate(p)},enabled=!busy){Text("Use")};TextButton({pulse();namedPack=p;name=packDisplayName(p,packs);naming=true},enabled=!busy){Text("Rename")};TextButton({pulse();detailPack=p;detail=null;deleting=true},enabled=!busy){Text("Delete")}}
                                         }}
                                         if(stickers.size>=3)ClearBatchButton("Add to WhatsApp",4,ink,surface,!busy,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();a.sendPack(p)}
@@ -549,8 +572,15 @@ class Frontend {
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
                                         SettingSwitch("Chromatic dispersion",dispersion,18){pulse();dispersion=it;prefs.edit().putBoolean("dispersion_v16",it).apply()}
                                         HorizontalDivider(color=ink.copy(alpha=.08f))
-                                        SettingSwitch("Water ripple",rippleEnabled,18){pulse();rippleEnabled=it;prefs.edit().putBoolean("ripple_enabled",it).apply()}
-                                        if(rippleEnabled){Text("Duration · ${"%.1f".format(rippleSeconds)} s",fontSize=13.sp);UgraSlider(rippleSeconds,{rippleSeconds=it;prefs.edit().putFloat("ripple_seconds",it).apply()},valueRange=.6f..2.8f);Text("Intensity · ${(rippleStrength*100).toInt()}%",fontSize=13.sp);UgraSlider(rippleStrength,{rippleStrength=it;prefs.edit().putFloat("ripple_strength",it).apply()},valueRange=.5f..1.5f)}
+                                        Text("Save animation",fontWeight=FontWeight.Medium,fontSize=15.sp)
+                                        animationModes.forEachIndexed{i,label->
+                                            Row(Modifier.fillMaxWidth().selectable(animationMode==label,role=Role.RadioButton,onClick={pulse();animationMode=label;prefs.edit().putString("save_animation",label).apply()}).padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+                                                RadioButton(selected=animationMode==label,onClick=null)
+                                                Spacer(Modifier.width(10.dp))
+                                                Column{Text(label,fontSize=14.sp);Text(listOf("Curl the actual sticker into the library","Original adjustable water ripple","Quick shrink and transfer","No save animation")[i],fontSize=11.sp,color=ink.copy(alpha=.65f))}
+                                            }
+                                        }
+                                        if(animationMode=="Liquid Transfer"){Text("Duration · ${"%.1f".format(rippleSeconds)} s",fontSize=13.sp);UgraSlider(rippleSeconds,{rippleSeconds=it;prefs.edit().putFloat("ripple_seconds",it).apply()},valueRange=.6f..2.8f);Text("Intensity · ${(rippleStrength*100).toInt()}%",fontSize=13.sp);UgraSlider(rippleStrength,{rippleStrength=it;prefs.edit().putFloat("ripple_strength",it).apply()},valueRange=.5f..1.5f)}
                                     }
                                     SectionLabel("INTERACTION")
                                     FrostGroup(surface,dark,enabled){
@@ -610,8 +640,8 @@ class Frontend {
                 if(tab!=3) BoxWithConstraints(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal=18.dp,vertical=10.dp).fillMaxWidth().height(64.dp).shadow(.5.dp,shape,clip=false).clip(shape).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={shape},effects={ugraOptics(refraction,softness,dispersion,dark)},highlight={Highlight(width=.01.dp)})else Modifier.background(base,shape)).background(base.copy(alpha=if(enabled)(.035f+opacity*.12f).coerceAtMost(.15f) else .95f),shape).padding(5.dp)) {
                     val cell=maxWidth/3
                     val arrival=transferActive&&transfer.value>.63f
-                    val slide by animateDpAsState(cell*(if(dragging)navDragFraction else (if(arrival)1 else navIndex.coerceAtLeast(0)).toFloat()),if(dragging)snap() else spring(dampingRatio=.72f,stiffness=320f),label="navigation")
-                    val navStretch by animateFloatAsState(if(dragging)1.22f else 1f,spring(dampingRatio=.74f,stiffness=340f),label="lens stretch")
+                    val slide by animateDpAsState(cell*(if(dragging)navDragFraction else (if(arrival)1 else navIndex.coerceAtLeast(0)).toFloat()),if(dragging)snap() else spring(dampingRatio=.82f,stiffness=380f),label="navigation")
+                    val navStretch by animateFloatAsState(if(dragging)1.22f else 1f,spring(dampingRatio=.80f,stiffness=390f),label="lens stretch")
                     val pill=RoundedCornerShape(50)
                     if(navIndex>=0) Box(Modifier.offset(x=slide).width(cell).fillMaxHeight().graphicsLayer{scaleX=navStretch;scaleY=1f-(navStretch-1f)*.45f}.clip(pill).then(if(enabled)Modifier.drawBackdrop(backdrop=backdrop,shape={pill},effects={ugraOptics(refraction*.75f,softness*.5f,dispersion,dark)},highlight={Highlight(width=.01.dp)})else Modifier.background(surface,pill)).background(ink.copy(alpha=if(enabled).015f else .10f),pill))
                     Row(Modifier.fillMaxSize().pointerInput(Unit){detectHorizontalDragGestures(onDragStart={p->navDragFraction=(p.x/(size.width/3f)-.5f).coerceIn(0f,2f);dragging=true},onDragEnd={dragging=false;selectNow(navOrder[kotlin.math.round(navDragFraction).toInt().coerceIn(0,2)])},onDragCancel={dragging=false}){change,_->change.consume();navDragFraction=(change.position.x/(size.width/3f)-.5f).coerceIn(0f,2f)}}){navOrder.forEach { i ->
@@ -622,7 +652,20 @@ class Frontend {
                         }
                     }}
                 }
-                if(transferActive) Box(Modifier.matchParentSize().pointerInput(Unit){awaitPointerEventScope{while(true){awaitPointerEvent().changes.forEach{it.consume()}}}})
+                if(transferActive){
+                    val sheet=peelBitmap
+                    if(sheet!=null&&(activeAnimation=="Sticker Peel"||activeAnimation=="Minimal")){
+                        StickerPeel(sheet,peelSource,sourceCenter,libraryCenter,peelOverlayOrigin,transfer,activeAnimation=="Minimal",Modifier.matchParentSize().onGloballyPositioned{peelOverlayOrigin=it.positionInRoot()})
+                    }else if(activeAnimation=="Minimal"){
+                        Canvas(Modifier.matchParentSize().onGloballyPositioned{peelOverlayOrigin=it.positionInRoot()}){
+                            val origin=peelOverlayOrigin?:return@Canvas
+                            val t=peelEase(transfer.value)
+                            val from=sourceCenter-origin;val to=libraryCenter-origin
+                            if(from.x.isFinite()&&from.y.isFinite()&&to.x.isFinite()&&to.y.isFinite())drawCircle(ink.copy(alpha=.7f*(1f-t)),radius=(16f-10f*t).dp.toPx(),center=from+(to-from)*t)
+                        }
+                    }
+                    Box(Modifier.matchParentSize().pointerInput(Unit){awaitPointerEventScope{while(true){awaitPointerEvent().changes.forEach{it.consume()}}}})
+                }
             }
             if(previewIndex!=null && tab==0 && !transferActive){
                 val index=previewIndex!!
@@ -1186,5 +1229,77 @@ private fun readStudioFrames(file:File,preview:File?):StudioFrames {
                 }
             }
         }
+    }
+}
+
+// Presentation only. The sticker file, pack and audio are never modified by this code.
+private fun decodePeelSheet(file:File):android.graphics.Bitmap {
+    val sticker=ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)){decoder,_,_->
+        decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setTargetSize(384,384)
+    }
+    return sticker
+}
+
+private fun peelEase(value:Float):Float {
+    val x=value.coerceIn(0f,1f)
+    return x*x*(3f-2f*x)
+}
+
+// A diagonally rolling sheet, mapped by a cylindrical fold. The mesh follows a
+// continuous curve and is lit per vertex rather than rotating a flat rectangle.
+@Composable private fun StickerPeel(
+    sheet:android.graphics.Bitmap, preview:androidx.compose.ui.geometry.Rect?,
+    button:Offset, destination:Offset, overlayOrigin:Offset?, progress:Animatable<Float,androidx.compose.animation.core.AnimationVector1D>, minimal:Boolean, modifier:Modifier
+){
+    val n=24
+    val points=remember{FloatArray((n+1)*(n+1)*2)}
+    val colors=remember{IntArray((n+1)*(n+1))}
+    val paint=remember{android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)}
+    Canvas(modifier){
+        val origin=overlayOrigin ?: return@Canvas
+        val target=destination-origin
+        if(!target.x.isFinite()||!target.y.isFinite())return@Canvas
+        val b=button-origin
+        if(!b.x.isFinite()||!b.y.isFinite())return@Canvas
+        val visible=preview!=null && preview.width>=190.dp.toPx() && preview.height>=190.dp.toPx() &&
+            preview.top>=origin.y && preview.bottom<=origin.y+size.height && preview.left>=origin.x && preview.right<=origin.x+size.width
+        val from=if(visible && preview!=null)preview.center-origin else b-Offset(0f,62.dp.toPx())
+        val baseSize=if(visible && preview!=null)minOf(preview.width,preview.height) else 112.dp.toPx()
+        val t=progress.value.coerceIn(0f,1f)
+        val launch=if(minimal)peelEase(t)else peelEase((t-.23f)/.66f)
+        val reveal=peelEase(t/.12f)
+        val fade=1f-peelEase((t-.80f)/.17f)
+        if(fade<=0f||reveal<=0f)return@Canvas
+        val curl=if(minimal)0f else peelEase(t/.30f)*(1f-peelEase((t-.37f)/.47f))
+        val cx=from.x+(target.x-from.x)*launch
+        val cy=from.y+(target.y-from.y)*launch-kotlin.math.sin(launch*Math.PI.toFloat())*42.dp.toPx()
+        val side=baseSize*(.93f+.07f*reveal)*(1f-.86f*launch)
+        val rotation=-.22f*launch
+        val cs=kotlin.math.cos(rotation)
+        val sn=kotlin.math.sin(rotation)
+        val fold=2.02f-1.32f*curl
+        val root2=kotlin.math.sqrt(2f)
+        val radius=.21f
+        val alpha=(255f*reveal*fade).toInt().coerceIn(0,255)
+        for(j in 0..n)for(i in 0..n){
+            val u=i.toFloat()/n
+            val v=j.toFloat()/n
+            val d=((u+v-fold)/root2).coerceAtLeast(0f)
+            // Keep the projected surface monotonic to prevent self-overlapping triangles.
+            val angle=(d/radius).coerceAtMost(1.35f)
+            val rest=(d-radius*angle).coerceAtLeast(0f)
+            val along=radius*kotlin.math.sin(angle)+rest*kotlin.math.cos(angle)
+            val lift=radius*(1f-kotlin.math.cos(angle))+rest*kotlin.math.sin(angle)
+            val delta=(along-d)/root2
+            val px=u+delta-.5f
+            val py=v+delta-.5f-lift*.16f
+            val k=j*(n+1)+i
+            points[k*2]=cx+side*(px*cs-py*sn)
+            points[k*2+1]=cy+side*(px*sn+py*cs)
+            val shine=(255f*(1f-.34f*kotlin.math.sin(angle))).toInt().coerceIn(0,255)
+            colors[k]=android.graphics.Color.argb(alpha,shine,shine,shine)
+        }
+        drawContext.canvas.nativeCanvas.drawBitmapMesh(sheet,n,n,points,0,colors,0,paint)
     }
 }
