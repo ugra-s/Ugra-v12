@@ -101,14 +101,14 @@ jobs:
           APK="app/build/outputs/apk/release/app-release.apk"
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
           BADGING="$("$AAPT" dump badging "$APK")"
-          printf '%s\n' "$BADGING" | grep -F "name='com.ugra.gifstudio12' versionCode='39'"
+          printf '%s\n' "$BADGING" | grep -F "name='com.ugra.gifstudio12' versionCode='40'"
           if printf '%s\n' "$BADGING" | grep -q 'application-debuggable'; then
             echo "Refusing debuggable release APK" >&2
             exit 1
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Gifpeel-V39-Release-APK
+          name: Gifpeel-V40-Release-APK
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
