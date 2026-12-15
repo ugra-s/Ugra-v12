@@ -75,9 +75,9 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
             try{
                 result=findRelease(installed.longVersionCode)
                 if(result!=null){offer=true}
-                else if(manual)message="No newer approved release found."
+                else message="You’re up to date. No newer approved release found."
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){if(manual)message="Could not check for updates. Try again later."}
+            catch(e:Exception){message="Could not check for updates. Try again later."}
             finally{checking=false}
         }
     }
@@ -100,7 +100,7 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
                     Text("Check automatically",Modifier.weight(1f))
                     Switch(checked=automatic,onCheckedChange={automatic=it;prefs.edit().putBoolean("auto",it).apply()})
                 }
-                if(checking)LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(checking){LinearProgressIndicator(Modifier.fillMaxWidth());Text("Checking for updates…")}
                 if(message.isNotBlank())Text(message)
                 Text("No account or access token required. Downloads open in your browser.",style=MaterialTheme.typography.bodySmall)
             }
