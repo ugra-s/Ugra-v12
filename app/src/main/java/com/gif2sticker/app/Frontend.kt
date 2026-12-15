@@ -141,6 +141,10 @@ private class Preferences(val prefs: SharedPreferences){
             val item=studio.clip
             val draft=item?.let{key(it.source.path){rememberSaveable(saver=Draft.Saver){Draft(it.duration)}}}
             var actionCenter by remember{mutableStateOf(Offset.Zero)}
+            var previewBounds by remember{mutableStateOf<Rect?>(null)}
+            var peelOrigin by remember{mutableStateOf<Rect?>(null)}
+            var peelImage by remember{mutableStateOf<android.graphics.Bitmap?>(null)}
+            val peelProgress=remember{Animatable(0f)}
             val holder=rememberSaveableStateHolder()
             val scrolls=listOf(rememberScrollState(),rememberScrollState(),rememberScrollState(),rememberScrollState(),rememberScrollState())
             val target=if(settings==0)page else 2+settings
@@ -154,7 +158,26 @@ private class Preferences(val prefs: SharedPreferences){
             val message=studio.notice
             LaunchedEffect(message,ready){
                 if(message==null||!ready)return@LaunchedEffect
+                if(!message.saved)peelOrigin=null
                 if(message.saved){
+                    val origin=peelOrigin
+                    peelOrigin=null
+                    val file=studio.proof?.image
+                    // Only celebrate an explicitly requested single save, after storage commits.
+                    if(!reduced && !lowPower && page==1 && settings==0 && origin!=null && file!=null && !message.error){
+                        val bitmap=withContext(Dispatchers.IO){runCatching{peelTexture(file)}.getOrNull()}
+                        if(bitmap!=null){
+                            try {
+                                peelProgress.snapTo(0f)
+                                peelImage=bitmap
+                                peelOrigin=origin
+                                peelProgress.animateTo(1f,tween(840,easing=LinearEasing))
+                            } finally {
+                                peelImage=null
+                                peelOrigin=null
+                            }
+                        }
+                    }
                     if(waves)ripple.at(actionCenter)
                     scrolls[2].scrollTo(0)
                     go(2)
@@ -166,6 +189,7 @@ private class Preferences(val prefs: SharedPreferences){
                     }
                 }finally{if(studio.notice===message)studio.notice=null}
             }
+            val previewMaxPx=with(LocalDensity.current){316.dp.toPx()}
             val ime=WindowInsets.ime.getBottom(LocalDensity.current)>0
             val dock=settings==0&&!ime
             var footerHeight by remember{mutableIntStateOf(0)}
@@ -206,7 +230,11 @@ private class Preferences(val prefs: SharedPreferences){
                             }
                             when(target){
                                 0->holder.SaveableStateProvider("import"){Import(studio,initial,chooseFile){go(1)}}
-                                1->if(item!=null&&draft!=null) Editor(studio,item,draft) else{
+                                1->if(item!=null&&draft!=null) Box(Modifier.fillMaxWidth().onGloballyPositioned{ coords ->
+                                    val pos=coords.positionInRoot()
+                                    val side=min(coords.size.width.toFloat(),previewMaxPx)
+                                    previewBounds=Rect(pos.x+(coords.size.width-side)/2f,pos.y,pos.x+(coords.size.width+side)/2f,pos.y+side)
+                                }){ Editor(studio,item,draft) } else{
                                     Heading("Choose a clip to edit")
                                     Action("Choose from device",Modifier.fillMaxWidth(),enabled=ready,onClick=chooseFile)
                                     TextButton({go(0)}){Text("Import from X")}
@@ -236,12 +264,18 @@ private class Preferences(val prefs: SharedPreferences){
                                     Text(studio.packs.find{it.dir.name==studio.active}?.title?:"New pack",maxLines=1,overflow=TextOverflow.Ellipsis)
                                 }
                                 Action("Save sticker",Modifier.weight(1.6f).onGloballyPositioned{actionCenter=it.boundsInRoot().center},icon=4){
+                                    peelOrigin=previewBounds
                                     studio.export(draft.spec(item.audio),true)
                                 }
                             }
                         }
                         if(dock)Dock(backdrop,glass,page,Modifier){if(it!=page){pulse();go(it)}}
                     }
+                }
+                val flying=peelImage
+                val source=peelOrigin
+                if(flying!=null && source!=null){
+                    PeelCelebration(flying,source,actionCenter,peelProgress.value,Modifier.matchParentSize())
                 }
                 if(naming)PackName(studio,null){naming=false}
             }
@@ -316,5 +350,72 @@ private class Preferences(val prefs: SharedPreferences){
         AlertDialog(onDismissRequest={license=null},title={Text(file.removeSuffix(".txt"))},
             text={Text(text,Modifier.verticalScroll(rememberScrollState()))},
             confirmButton={TextButton({license=null}){Text("Done")}})
+    }
+}
+
+
+/** The texture is the actual committed render, not a generic celebration asset. */
+private fun peelTexture(file:File):android.graphics.Bitmap {
+    val image=ImageDecoder.decodeBitmap(imageSource(file)){decoder,_,_->
+        decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setTargetSize(512,512)
+    }
+    val paper=android.graphics.Bitmap.createBitmap(512,512,android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas=android.graphics.Canvas(paper)
+    val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+    paint.color=android.graphics.Color.WHITE
+    canvas.drawRoundRect(0f,0f,512f,512f,46f,46f,paint)
+    canvas.drawBitmap(image,null,android.graphics.RectF(10f,10f,502f,502f),paint)
+    return paper
+}
+
+/** Diagonal cylindrical curl, then a continuous release into the library dock.
+ * Mesh is shaded by the local bend angle; no app-wide graphics or media changes. */
+@Composable private fun PeelCelebration(
+    bitmap:android.graphics.Bitmap, source:Rect, button:Offset, progress:Float, modifier:Modifier
+) {
+    val grid=24
+    val vertices=remember{FloatArray((grid+1)*(grid+1)*2)}
+    val shades=remember{IntArray((grid+1)*(grid+1))}
+    val paint=remember{android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)}
+    Canvas(modifier.pointerInput(Unit){awaitPointerEventScope{while(true){awaitPointerEvent().changes.forEach{it.consume()}}}}){
+        fun smooth(v:Float):Float {val x=v.coerceIn(0f,1f);return x*x*(3f-2f*x)}
+        val t=progress.coerceIn(0f,1f)
+        val travel=smooth((t-.38f)/.62f)
+        val curl=smooth(t/.42f)*(1f-smooth((t-.50f)/.50f))
+        val visible=source.top>=0f && source.bottom<=size.height && source.left>=0f && source.right<=size.width
+        val side=if(visible)source.width else min(size.width*.66f,316.dp.toPx())
+        val from=if(visible)source.center else Offset(size.width*.5f,size.height*.36f)
+        val to=Offset(size.width*.81f,(button.y+65.dp.toPx()).coerceIn(size.height*.78f,size.height-34.dp.toPx()))
+        val cx=from.x+(to.x-from.x)*travel
+        val cy=from.y+(to.y-from.y)*travel-sin(travel*PI).toFloat()*size.height*.095f
+        val scale=side*(1f-.87f*travel)
+        val theta=-.19f*travel
+        val cs=cos(theta);val sn=sin(theta)
+        val root2=sqrt(2f)
+        val fold=2.02f-1.48f*curl
+        val radius=.17f
+        for(j in 0..grid)for(i in 0..grid){
+            val u=i.toFloat()/grid;val v=j.toFloat()/grid
+            val d=((u+v-fold)/root2).coerceAtLeast(0f)
+            val angle=(d/radius).coerceAtMost(2.65f)
+            val tail=(d-radius*angle).coerceAtLeast(0f)
+            val projected=radius*sin(angle)+tail*cos(angle)
+            val lift=radius*(1f-cos(angle))+tail*sin(angle)
+            val offset=(projected-d)/root2
+            val px=u+offset-.5f
+            val py=v+offset-.5f-lift*.40f
+            val idx=j*(grid+1)+i
+            vertices[idx*2]=cx+scale*(px*cs-py*sn)
+            vertices[idx*2+1]=cy+scale*(px*sn+py*cs)
+            val light=(255f*(1f-.42f*sin(angle/2f))).roundToInt().coerceIn(0,255)
+            shades[idx]=android.graphics.Color.rgb(light,light,light)
+        }
+        val opacity=(1f-smooth((t-.88f)/.12f))
+        drawRect(Color.Black.copy(alpha=.22f*opacity*smooth(t/.15f)))
+        drawContext.canvas.nativeCanvas.apply{
+            paint.alpha=(255*opacity).roundToInt()
+            drawBitmapMesh(bitmap,grid,grid,vertices,0,shades,0,paint)
+        }
     }
 }
