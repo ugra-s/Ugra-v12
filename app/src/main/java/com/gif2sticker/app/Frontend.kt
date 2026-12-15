@@ -174,9 +174,16 @@ class Frontend {
         var peelPreview by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         val importPeelBounds=remember{mutableStateMapOf<Int,androidx.compose.ui.geometry.Rect>()}
         var peelImportIndex by remember{mutableIntStateOf(-1)}
+        var batchPeels by remember{mutableStateOf<List<BatchPeelFrame>>(emptyList())}
+        var batchSpan by remember{mutableFloatStateOf(1f)}
         var peelSeconds by remember { mutableFloatStateOf(prefs.getFloat("peel_seconds",2f).coerceIn(1f,3f)) }
         var peelSource by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         var peelOverlayOrigin by remember { mutableStateOf<Offset?>(null) }
+        val batchHiddenIndices by remember{derivedStateOf{
+            if(!transferActive||peelOverlayOrigin==null)emptySet<Int>()else batchPeels.mapIndexedNotNull{i,frame->
+                frame.index.takeIf{frame.bounds!=null&&transfer.value*batchSpan>=i*BATCH_PEEL_STAGGER}
+            }.toSet()
+        }}
         var rippleSeconds by remember { mutableFloatStateOf(prefs.getFloat("ripple_seconds",1.9f).coerceIn(.6f,2.8f)) }
         var rippleStrength by remember { mutableFloatStateOf(prefs.getFloat("ripple_strength",1f).coerceIn(.5f,1.5f)) }
         var refraction by remember { mutableFloatStateOf(prefs.getFloat("refraction",22f)) }
@@ -334,7 +341,7 @@ class Frontend {
                 seenJob=completedJob
                 val isStickerSave=status=="Sticker saved to pack" || status=="Edited sticker saved" || Regex("^\\d+ stickers created").containsMatchIn(status)
                 if(status.contains(" animations · ")&&status.endsWith(" previews ready"))recordRecent(link.trim())
-                if(!isStickerSave && status!="Edited preview ready") android.widget.Toast.makeText(a,status,if(status.startsWith("Error"))android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT).show()
+                if((!isStickerSave || status.contains(" failed:",true)) && status!="Edited preview ready") android.widget.Toast.makeText(a,status,if(status.startsWith("Error"))android.widget.Toast.LENGTH_LONG else android.widget.Toast.LENGTH_SHORT).show()
                 if(pendingBatch || studioTransfer){
                     val fromStudio=studioTransfer
                     pendingBatch=false;studioTransfer=false
@@ -362,6 +369,16 @@ class Frontend {
                             transferActive=true
                             try{
                                 if(activeAnimation=="Sticker Peel"||activeAnimation=="Minimal"){
+                                    val saved=if(!fromStudio&&status.contains("stickers created"))a.savedBatchStickers.toList()else emptyList()
+                                    if(saved.isNotEmpty()){
+                                        val sources=saved.map{item->item to importPeelBounds[item.index]?.takeIf{it.width>=48f&&it.height>=48f&&it.top>=rootOrigin.y&&it.bottom<=sourceCenter.y}}
+                                        batchPeels=withContext(Dispatchers.IO){sources.mapNotNull{(item,bounds)->
+                                            runCatching{BatchPeelFrame(item.index,decodePeelSheet(item.file,256),bounds)}.getOrNull()
+                                        }}
+                                        a.savedBatchStickers=emptyList()
+                                        batchSpan=1f+(batchPeels.size-1).coerceAtLeast(0)*BATCH_PEEL_STAGGER
+                                        if(batchPeels.isEmpty())activeAnimation="Minimal"
+                                    }else{
                                     val texture=when(status){"Edited sticker saved"->File(a.cacheDir,"studio.webp");"Sticker saved to pack"->File(a.cacheDir,"sticker.webp");else->null}
                                     peelImportIndex=if(fromStudio)-1 else if(files.size<=1)0 else a.selectedMedia
                                     val candidate=if(fromStudio)peelPreview else importPeelBounds[peelImportIndex]
@@ -369,12 +386,13 @@ class Frontend {
                                     if(peelSource==null&&activeAnimation=="Sticker Peel")activeAnimation="Minimal"
                                     peelBitmap=if(texture!=null)withContext(Dispatchers.IO){runCatching{decodePeelSheet(texture)}.getOrNull()}else null
                                     if(peelBitmap==null)activeAnimation="Minimal"
+                                    }
                                     withFrameNanos{};withFrameNanos{}
                                 }
                                 if(activeAnimation=="Liquid Transfer"&&(!enabled||waterShader==null))activeAnimation="Minimal"
-                                transfer.animateTo(1f,tween(durationMillis=when(activeAnimation){"Minimal"->420;"Sticker Peel"->(peelSeconds*1000).toInt();else->(rippleSeconds*1000).toInt()},easing=LinearEasing))
+                                transfer.animateTo(1f,tween(durationMillis=(when(activeAnimation){"Minimal"->420;"Sticker Peel"->(peelSeconds*1000).toInt();else->(rippleSeconds*1000).toInt()}*batchSpan).toInt(),easing=LinearEasing))
                                 tab=2;previousMainTab=2
-                            }finally{peelBitmap=null;peelSource=null;peelOverlayOrigin=null;peelImportIndex=-1;transferActive=false;activeAnimation="None"}
+                            }finally{peelBitmap=null;peelSource=null;peelOverlayOrigin=null;peelImportIndex=-1;batchPeels=emptyList();batchSpan=1f;transferActive=false;activeAnimation="None"}
                         }else{tab=2;previousMainTab=2}
                         pulse(if(status.contains("failed",true))3 else 2)
                     } else pulse(if(created==0||status.contains("failed",true))3 else 2)
@@ -461,7 +479,7 @@ class Frontend {
                                     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                                         val multi=files.size>1
                                         val gallery=if(multi)files else listOfNotNull(current)
-                                        if(gallery.isNotEmpty()) FrostedImportPanel(gallery,ink,surface,dark,enabled,!busy&&!transferActive,hiddenIndex=if(transferActive&&peelBitmap!=null&&peelSource!=null&&peelOverlayOrigin!=null)peelImportIndex else -1,onBounds={index,bounds->if(bounds==null)importPeelBounds.remove(index)else importPeelBounds[index]=bounds}){index ->
+                                        if(gallery.isNotEmpty()) FrostedImportPanel(gallery,ink,surface,dark,enabled,!busy&&!transferActive,hiddenIndices=if(batchPeels.isNotEmpty())batchHiddenIndices else if(transferActive&&peelBitmap!=null&&peelSource!=null&&peelOverlayOrigin!=null)setOf(peelImportIndex) else emptySet(),onBounds={index,bounds->if(bounds==null)importPeelBounds.remove(index)else importPeelBounds[index]=bounds}){index ->
                                             pulse()
                                             previewIndex=if(files.isEmpty())-1 else index
                                             if(multi&&(index!=a.selectedMedia||current==null))a.chooseMedia(index)
@@ -727,7 +745,13 @@ class Frontend {
                 }
                 if(transferActive){
                     val sheet=peelBitmap
-                    if(sheet!=null&&(activeAnimation=="Sticker Peel"||activeAnimation=="Minimal")){
+                    if(batchPeels.isNotEmpty()){
+                        Box(Modifier.matchParentSize().onGloballyPositioned{peelOverlayOrigin=it.positionInRoot()}){
+                            batchPeels.forEachIndexed{i,frame->key(frame.index){
+                                StickerPeel(frame.bitmap,frame.bounds,sourceCenter,libraryCenter,peelOverlayOrigin,transfer,activeAnimation=="Minimal",Modifier.matchParentSize(),batchSpan,i*BATCH_PEEL_STAGGER)
+                            }}
+                        }
+                    }else if(sheet!=null&&(activeAnimation=="Sticker Peel"||activeAnimation=="Minimal")){
                         StickerPeel(sheet,peelSource,sourceCenter,libraryCenter,peelOverlayOrigin,transfer,activeAnimation=="Minimal",Modifier.matchParentSize().onGloballyPositioned{peelOverlayOrigin=it.positionInRoot()})
                     }else if(activeAnimation=="Minimal"){
                         Canvas(Modifier.matchParentSize().onGloballyPositioned{peelOverlayOrigin=it.positionInRoot()}){
@@ -972,7 +996,7 @@ private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispe
     }
 }
 
-@Composable private fun FrostedImportPanel(files:List<File>,ink:Color,surface:Color,dark:Boolean,frost:Boolean,tappable:Boolean,hiddenIndex:Int,onBounds:(Int,androidx.compose.ui.geometry.Rect?)->Unit,onTap:(Int)->Unit){
+@Composable private fun FrostedImportPanel(files:List<File>,ink:Color,surface:Color,dark:Boolean,frost:Boolean,tappable:Boolean,hiddenIndices:Set<Int>,onBounds:(Int,androidx.compose.ui.geometry.Rect?)->Unit,onTap:(Int)->Unit){
     val count=files.size
     val shape=RoundedCornerShape(22.dp)
     val gap=8.dp
@@ -998,7 +1022,7 @@ private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispe
                     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(gap)){
                         files.indices.chunked(cols).forEach{row->
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(gap,Alignment.CenterHorizontally)){
-                                row.forEach{i->FrostedImportTile(files[i],i,Modifier.width(cell).height(tileHeight),ink,surface,dark,frost,tappable,hiddenIndex==i,{bounds->onBounds(i,bounds)}){onTap(i)}}
+                                row.forEach{i->FrostedImportTile(files[i],i,Modifier.width(cell).height(tileHeight),ink,surface,dark,frost,tappable,i in hiddenIndices,{bounds->onBounds(i,bounds)}){onTap(i)}}
                             }
                         }
                     }
@@ -1007,9 +1031,9 @@ private fun BackdropEffectScope.ugraOptics(refraction:Float,softness:Float,dispe
                     LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(gap)){
                         items((0 until cols).toList()){col->
                             Column(Modifier.width(cell),verticalArrangement=Arrangement.spacedBy(gap)){
-                                FrostedImportTile(files[col],col,Modifier.fillMaxWidth().height(tileHeight),ink,surface,dark,frost,tappable,hiddenIndex==col,{bounds->onBounds(col,bounds)}){onTap(col)}
+                                FrostedImportTile(files[col],col,Modifier.fillMaxWidth().height(tileHeight),ink,surface,dark,frost,tappable,col in hiddenIndices,{bounds->onBounds(col,bounds)}){onTap(col)}
                                 val next=col+cols
-                                if(next<count)FrostedImportTile(files[next],next,Modifier.fillMaxWidth().height(tileHeight),ink,surface,dark,frost,tappable,hiddenIndex==next,{bounds->onBounds(next,bounds)}){onTap(next)}
+                                if(next<count)FrostedImportTile(files[next],next,Modifier.fillMaxWidth().height(tileHeight),ink,surface,dark,frost,tappable,next in hiddenIndices,{bounds->onBounds(next,bounds)}){onTap(next)}
                                 else Spacer(Modifier.height(tileHeight))
                             }
                         }
@@ -1325,10 +1349,12 @@ private fun readStudioFrames(file:File,preview:File?):StudioFrames {
 }
 
 // Presentation only. The sticker file, pack and audio are never modified by this code.
-private fun decodePeelSheet(file:File):android.graphics.Bitmap {
+private const val BATCH_PEEL_STAGGER=.24f
+private data class BatchPeelFrame(val index:Int,val bitmap:android.graphics.Bitmap,val bounds:androidx.compose.ui.geometry.Rect?)
+private fun decodePeelSheet(file:File,resolution:Int=384):android.graphics.Bitmap {
     val sticker=ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)){decoder,_,_->
         decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
-        decoder.setTargetSize(384,384)
+        decoder.setTargetSize(resolution,resolution)
     }
     return sticker
 }
@@ -1342,7 +1368,7 @@ private fun peelEase(value:Float):Float {
 // continuous curve and is lit per vertex rather than rotating a flat rectangle.
 @Composable private fun StickerPeel(
     sheet:android.graphics.Bitmap, preview:androidx.compose.ui.geometry.Rect?,
-    button:Offset, destination:Offset, overlayOrigin:Offset?, progress:Animatable<Float,androidx.compose.animation.core.AnimationVector1D>, minimal:Boolean, modifier:Modifier
+    button:Offset, destination:Offset, overlayOrigin:Offset?, progress:Animatable<Float,androidx.compose.animation.core.AnimationVector1D>, minimal:Boolean, modifier:Modifier,phaseSpan:Float=1f,phaseDelay:Float=0f
 ){
     val n=24
     val points=remember{FloatArray((n+1)*(n+1)*2)}
@@ -1358,7 +1384,9 @@ private fun peelEase(value:Float):Float {
             preview.top>=origin.y && preview.bottom<=origin.y+size.height && preview.left>=origin.x && preview.right<=origin.x+size.width
         val from=if(visible && preview!=null)preview.center-origin else b-Offset(0f,62.dp.toPx())
         val baseSize=if(visible && preview!=null)minOf(preview.width,preview.height) else 112.dp.toPx()
-        val t=progress.value.coerceIn(0f,1f)
+        val local=progress.value*phaseSpan-phaseDelay
+        if(local<0f||local>=1f)return@Canvas
+        val t=local.coerceIn(0f,1f)
         val launch=if(minimal)peelEase(t)else peelEase((t-.50f)/.41f)
         val reveal=if(visible)1f else peelEase(t/.08f)
         val fade=1f-peelEase((t-.91f)/.09f)
