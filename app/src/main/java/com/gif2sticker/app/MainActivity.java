@@ -62,8 +62,26 @@ public class MainActivity extends androidx.activity.ComponentActivity {
  File mediaFile(int i,String ext){return new File(sessionDir,"media_"+i+ext);}
  void newSession()throws IOException{if(sessionDir!=null){File[] old=sessionDir.listFiles();if(old!=null)for(File f:old)f.delete();sessionDir.delete();}sessionDir=new File(getCacheDir(),"post_"+System.nanoTime());if(!sessionDir.mkdirs())throw new IOException("Cannot create media cache");current=new File(sessionDir,"local.mp4");animation=new File(sessionDir,"local.gif");}
  void prepareAnimation()throws Exception{animation.delete();try{Codec.gif(this,current,animation);}catch(Exception e){animation.delete();throw new IOException("MP4 retained; software conversion failed: "+e.getMessage(),e);}}
- static HttpURLConnection connect(String u)throws Exception{URL url=new URL(u);if(!url.getProtocol().equals("https"))throw new IOException("HTTPS required");HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36");c.setRequestProperty("Accept-Encoding","identity");if(c.getResponseCode()!=200){int code=c.getResponseCode();c.disconnect();throw new IOException("Server returned "+code);}return c;}
- static void candidate(java.util.LinkedHashSet<String> urls,String u){try{URL x=new URL(u);if("https".equals(x.getProtocol())&&"video.twimg.com".equalsIgnoreCase(x.getHost())&&x.getPath().toLowerCase(java.util.Locale.ROOT).endsWith(".mp4"))urls.add(u);}catch(Exception ignored){}}
+ static boolean allowedMediaUrl(URL url,String host){return "https".equalsIgnoreCase(url.getProtocol())&&host.equalsIgnoreCase(url.getHost())&&url.getUserInfo()==null&&(url.getPort()==-1||url.getPort()==443);}
+ static HttpURLConnection connect(String u)throws Exception{
+  URL url=new URL(u);String host=url.getHost().toLowerCase(java.util.Locale.ROOT);
+  if(!host.equals("api.fxtwitter.com")&&!host.equals("video.twimg.com"))throw new IOException("Unexpected media server");
+  for(int hop=0;hop<=5;hop++){
+   if(!allowedMediaUrl(url,host))throw new IOException("Unexpected media redirect");
+   HttpURLConnection c=(HttpURLConnection)url.openConnection();
+   boolean keep=false;
+   try{
+    c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);
+    c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36");c.setRequestProperty("Accept-Encoding","identity");
+    int status=c.getResponseCode();if(status==200){keep=true;return c;}
+    String next=c.getHeaderField("Location");
+    if((status==301||status==302||status==303||status==307||status==308)&&next!=null&&!next.isEmpty()){url=new URL(url,next);continue;}
+    throw new IOException("Server returned "+status);
+   }finally{if(!keep)c.disconnect();}
+  }
+  throw new IOException("Too many media redirects");
+ }
+ static void candidate(java.util.LinkedHashSet<String> urls,String u){try{URL x=new URL(u);if(allowedMediaUrl(x,"video.twimg.com")&&x.getPath().toLowerCase(java.util.Locale.ROOT).endsWith(".mp4"))urls.add(u);}catch(Exception ignored){}}
  void fetch(String s)throws Exception{
  Matcher m=Pattern.compile("https?://(?:www\\.|mobile\\.)?(?:x\\.com|twitter\\.com)/[^\\s?#]+?/status/(\\d+)").matcher(s);if(!m.find())throw new IOException("Paste a public X post URL");String id=m.group(1);
  HttpURLConnection c=connect("https://api.fxtwitter.com/status/"+id);JSONObject tweet;try(InputStream in=c.getInputStream()){ByteArrayOutputStream out=new ByteArrayOutputStream();copy(in,out,4000000);tweet=new JSONObject(out.toString("UTF-8")).getJSONObject("tweet");}finally{c.disconnect();}
@@ -100,7 +118,12 @@ public class MainActivity extends androidx.activity.ComponentActivity {
  File addSticker()throws Exception{File temp=new File(getCacheDir(),"sticker.webp"), audio=new File(getCacheDir(),"direct-sound.m4a");audio.delete();try{Codec.webp(this,current,temp);if(hasAudio(current)){StudioCodec.sound(this,current,audio,0,9.8,1,false);return storeSticker(temp,current,audio);}else return storeSticker(temp,current);}finally{audio.delete();}}
  File storeSticker(File temp,File traySource)throws Exception{return storeSticker(temp,traySource,null);}
  File storeSticker(File temp,File traySource,File audio)throws Exception{File[] packs=StickerProvider.packs(this);File p=null;for(File candidate:packs)if(candidate.getName().equals(targetPackId))p=candidate;if(p==null&&packs.length>0)p=packs[packs.length-1];if(p==null||StickerProvider.stickers(p).length>=30){String name=p==null?null:StickerProvider.name(p);if(name!=null)name=name.substring(0,Math.min(53,name.length()))+" (next)";p=newPack(name);selectPack(p);}selectPack(p);for(File existing:StickerProvider.stickers(p))if(sameBytes(existing,temp)&&((audio==null&&!StickerProvider.sound(existing).isFile())||(audio!=null&&StickerProvider.sound(existing).isFile()&&sameBytes(audio,StickerProvider.sound(existing)))))throw new IOException("This sticker already exists in the active pack");File tray=new File(p,"tray.png");if(!tray.isFile()||tray.length()==0){try{Codec.tray(this,traySource,tray);}catch(Exception e){tray.delete();throw e;}}long id=System.currentTimeMillis();File f=new File(p,id+".webp");while(f.exists())f=new File(p,(++id)+".webp");try(InputStream in=new FileInputStream(temp);OutputStream out=new FileOutputStream(f)){copy(in,out,500000);}catch(Exception e){f.delete();throw e;}if(audio!=null){File dest=StickerProvider.sound(f);try(InputStream in=new FileInputStream(audio);OutputStream out=new FileOutputStream(dest)){copy(in,out,1000000);}catch(Exception e){dest.delete();f.delete();throw e;}}p.setLastModified(System.currentTimeMillis());return f;}
- void sendPack(File p){Intent i=new Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK");i.putExtra("sticker_pack_id",p.getName());i.putExtra("sticker_pack_authority",StickerProvider.AUTH);i.putExtra("sticker_pack_name",StickerProvider.name(p));try{startActivityForResult(i,42);}catch(ActivityNotFoundException e){message="WhatsApp is not installed or sticker import unavailable";publish();}}
+ void sendPack(File p){
+  Intent i=new Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK");i.putExtra("sticker_pack_id",p.getName());i.putExtra("sticker_pack_authority",StickerProvider.AUTH);i.putExtra("sticker_pack_name",StickerProvider.name(p));
+  // Do not deliver pack information to unrelated handlers.
+  for(String pkg:new String[]{"com.whatsapp","com.whatsapp.w4b"}){try{i.setPackage(pkg);startActivityForResult(i,42);return;}catch(ActivityNotFoundException ignored){}}
+  message="WhatsApp is not installed or sticker import unavailable";publish();
+ }
  boolean isGif(File f)throws IOException{try(InputStream in=new FileInputStream(f)){byte[] h=new byte[6];return in.read(h)==6&&new String(h,java.nio.charset.StandardCharsets.US_ASCII).startsWith("GIF8");}}
  void validateLocal(File f)throws IOException{if(!isGif(f))validateMp4(f);}
  boolean sameBytes(File a,File b)throws IOException{if(a.length()!=b.length())return false;try(InputStream x=new BufferedInputStream(new FileInputStream(a));InputStream y=new BufferedInputStream(new FileInputStream(b))){int i;while((i=x.read())!=-1)if(i!=y.read())return false;return y.read()==-1;}}
