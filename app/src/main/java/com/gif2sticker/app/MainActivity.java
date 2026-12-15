@@ -20,6 +20,35 @@ public class MainActivity extends androidx.activity.ComponentActivity {
  void edit(double start,double length,double speed,int crop,int canvas,int quality,String caption,boolean rev,int action,boolean sound,double zoom,double panX,double panY,double textX,double textY,double textSize,int textColor,int textFont){if(!Double.isFinite(start)||!Double.isFinite(length)||start<0||start>3600||length<.3||length>9.8){message="Invalid trim range";publish();return;}withVideo("Rendering studio edits…",()->{File out=new File(getCacheDir(),"studio_"+System.nanoTime()+".gif");File sticker=new File(getCacheDir(),"studio.webp");StudioCodec.render(this,current,out,start,length,speed,crop,canvas,caption,rev,zoom,panX,panY,textX,textY,textSize,textColor,textFont);if(action==1)saveFile(out,true);if(action==2){StudioCodec.webp(this,out,sticker,quality);File audio=null;try{if(sound){audio=new File(getCacheDir(),"studio-sound.m4a");StudioCodec.sound(this,current,audio,start,length,speed,rev);}storeSticker(sticker,out,audio);}finally{if(audio!=null)audio.delete();}}File old=studioShown;studioShown=out;if(old!=null&&old!=out)old.delete();return action==0?"Edited preview ready":action==1?"Edited GIF saved":"Edited sticker saved";});}
  void rename(File existing,String name){if(busy)return;try{File p=existing==null?newPack(name):existing;if(existing!=null)StickerProvider.setName(p,name);selectPack(p);message="Pack saved";}catch(Exception e){message=e.getMessage();}publish();}
  void activate(File p){if(!busy){selectPack(p);publish();}}
+ void reorderSticker(File pack,File sticker,int direction){
+  if(busy)return;
+  try{java.util.ArrayList<File> list=new java.util.ArrayList<>(java.util.Arrays.asList(StickerProvider.stickers(pack)));int i=list.indexOf(sticker),j=i+direction;if(i>=0&&j>=0&&j<list.size()){java.util.Collections.swap(list,i,j);StickerProvider.writeOrder(pack,list);message="Sticker order updated";}}catch(IOException e){message="Error: "+e.getMessage();}publish();
+ }
+ void setPackCover(File pack,File sticker){
+  if(busy||!java.util.Arrays.asList(StickerProvider.stickers(pack)).contains(sticker))return;
+  run("Updating pack cover…",()->{File temp=new File(pack,"tray-new.png");try{Codec.tray(this,sticker,temp);if(!temp.renameTo(new File(pack,"tray.png")))throw new IOException("Could not replace pack cover");pack.setLastModified(System.currentTimeMillis());return "Pack cover updated";}finally{temp.delete();}},null);
+ }
+ void moveSticker(File from,File sticker,File to){
+  if(busy||from.equals(to)||!java.util.Arrays.asList(StickerProvider.packs(this)).contains(to)||!java.util.Arrays.asList(StickerProvider.stickers(from)).contains(sticker))return;
+  run("Moving sticker…",()->{
+   if(StickerProvider.stickers(to).length>=30)throw new IOException("Target pack is full");
+   File sourceSound=StickerProvider.sound(sticker);
+   for(File existing:StickerProvider.stickers(to))if(sameBytes(existing,sticker)&&((!sourceSound.isFile()&&!StickerProvider.sound(existing).isFile())||(sourceSound.isFile()&&StickerProvider.sound(existing).isFile()&&sameBytes(sourceSound,StickerProvider.sound(existing)))))throw new IOException("Sticker already exists in target pack");
+   File tray=new File(to,"tray.png");
+   if(!tray.isFile()||tray.length()==0){File temporary=new File(to,"tray-new.png");try{Codec.tray(this,sticker,temporary);if(!temporary.renameTo(tray))throw new IOException("Could not create pack cover");}finally{temporary.delete();}}
+   long id=System.currentTimeMillis();File dest=new File(to,id+".webp");while(dest.exists())dest=new File(to,(++id)+".webp");
+   File destSound=StickerProvider.sound(dest);
+   try{
+    try(InputStream in=new FileInputStream(sticker);OutputStream out=new FileOutputStream(dest)){copy(in,out,500000);}
+    if(sourceSound.isFile())try(InputStream in=new FileInputStream(sourceSound);OutputStream out=new FileOutputStream(destSound)){copy(in,out,1000000);}
+    if(!sameBytes(sticker,dest)||(sourceSound.isFile()&&!sameBytes(sourceSound,destSound)))throw new IOException("Copied sticker did not verify");
+   }catch(Exception e){dest.delete();destSound.delete();throw e;}
+   if(!sticker.delete()){dest.delete();destSound.delete();throw new IOException("Could not remove original sticker");}
+   sourceSound.delete();from.setLastModified(System.currentTimeMillis());to.setLastModified(System.currentTimeMillis());
+   return "Sticker moved";
+  },null);
+ }
+
  void deleteItem(File p,File f){if(busy)return;if(f!=null){if(!f.delete())message="Delete failed";else StickerProvider.sound(f).delete();p.setLastModified(System.currentTimeMillis());}else{File[] fs=p.listFiles();if(fs!=null)for(File x:fs)x.delete();if(!p.delete())message="Delete failed";if(targetPackId.equals(p.getName())){targetPackId="";getPreferences(0).edit().remove("targetPack").apply();}}publish();}
  File mediaFile(int i,String ext){return new File(sessionDir,"media_"+i+ext);}
  void newSession()throws IOException{if(sessionDir!=null){File[] old=sessionDir.listFiles();if(old!=null)for(File f:old)f.delete();sessionDir.delete();}sessionDir=new File(getCacheDir(),"post_"+System.nanoTime());if(!sessionDir.mkdirs())throw new IOException("Cannot create media cache");current=new File(sessionDir,"local.mp4");animation=new File(sessionDir,"local.gif");}
