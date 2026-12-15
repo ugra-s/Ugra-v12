@@ -23,13 +23,44 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
 private data class AvailableRelease(val code:Long,val notes:String,val size:Long,val page:String,val digest:String)
 private const val REPO="ugra-s/Ugra-v12"
 private const val PREFIX="gifpeel-stable-"
+private const val STATIC_FEED="https://raw.githubusercontent.com/ugra-s/Ugra-v12/gifpeel-release-publisher/update.json"
+private class UpdateFailure(val detail:String):java.io.IOException(detail)
+private fun readBounded(connection:HttpURLConnection,max:Int):String{
+    connection.inputStream.use{stream->
+        val out=java.io.ByteArrayOutputStream()
+        val buffer=ByteArray(8192)
+        while(true){val n=stream.read(buffer);if(n<0)break;check(out.size()+n<=max){"Response too large"};out.write(buffer,0,n)}
+        return out.toString("UTF-8")
+    }
+}
+private fun staticRelease(current:Long):Pair<Boolean,AvailableRelease?>{
+    val conn=URL(STATIC_FEED).openConnection() as HttpURLConnection
+    try{
+        conn.instanceFollowRedirects=false;conn.connectTimeout=8000;conn.readTimeout=8000
+        conn.setRequestProperty("Accept","application/json")
+        conn.setRequestProperty("User-Agent","Gifpeel-update-notifications")
+        if(conn.responseCode!=200)return false to null
+        val json=JSONObject(readBounded(conn,65536))
+        check(json.optInt("schema")==1){"Unexpected update feed"}
+        val code=json.optLong("version_code",-1);val size=json.optLong("size",-1)
+        val digest=json.optString("sha256")
+        check(code>0&&size in 1L..209715200L&&digest.matches(Regex("[a-fA-F0-9]{64}"))){"Invalid update feed"}
+        val release=if(code>current)AvailableRelease(code,json.optString("notes").take(3000),size,"https://github.com/$REPO/releases/tag/$PREFIX$code","sha256:"+digest)else null
+        return true to release
+    }finally{conn.disconnect()}
+}
 private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Dispatchers.IO){
+    // Static metadata is populated by CI only after a verified release is published.
+    // Retain the legacy feed as a fallback during rollout.
+    val static=runCatching{staticRelease(current)}.getOrNull()
+    if(static?.first==true)return@withContext static.second
     var best:AvailableRelease?=null
     for(page in 1..3){
         val connection=URL("https://api.github.com/repos/$REPO/releases?per_page=50&page=$page").openConnection() as HttpURLConnection
@@ -39,7 +70,16 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
             connection.readTimeout=15000
             connection.setRequestProperty("Accept","application/vnd.github+json")
             connection.setRequestProperty("User-Agent","Gifpeel-update-notifications")
-            check(connection.responseCode==200){"Update server unavailable"}
+            val code=connection.responseCode
+            if(code==403||code==429){
+                val reset=connection.getHeaderField("X-RateLimit-Reset")?.toLongOrNull()
+                val remaining=connection.getHeaderField("X-RateLimit-Remaining")
+                if(remaining=="0"||code==429){
+                    val minutes=reset?.let{((it-System.currentTimeMillis()/1000+59)/60).coerceAtLeast(1)}
+                    throw UpdateFailure(if(minutes!=null)"GitHub update limit reached. Try again in about $minutes min." else "GitHub update limit reached. Try again later.")
+                }
+            }
+            if(code!=200)throw UpdateFailure("Update server returned HTTP $code.")
             connection.inputStream.use{stream->
                 val out=java.io.ByteArrayOutputStream()
                 val buffer=ByteArray(8192)
@@ -189,7 +229,10 @@ private fun openInstaller(a:MainActivity,file:File){
                 if(found!=null)offer=true
                 else message="You’re up to date. No newer approved release found."
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){message="Could not check for updates. Try again later."}
+            catch(e:UpdateFailure){message=e.detail}
+            catch(e:java.net.UnknownHostException){message="Could not reach update server. Check your connection."}
+            catch(e:java.net.SocketTimeoutException){message="Update check timed out. Try again on a stable connection."}
+            catch(e:Exception){message="Could not read update information. Try again later."}
             finally{checking=false}
         }
     }
