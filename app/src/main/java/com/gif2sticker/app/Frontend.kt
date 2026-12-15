@@ -192,8 +192,11 @@ class Frontend {
         var textSize by remember { mutableFloatStateOf(38f) }
         var textFont by remember { mutableIntStateOf(0) }
         var textColorIndex by remember { mutableIntStateOf(0) }
+        var customCaptionColor by remember { mutableIntStateOf(android.graphics.Color.WHITE) }
+        var textRotation by remember { mutableFloatStateOf(0f) }
+        var colorPicker by remember { mutableStateOf(false) }
         val captionColors=listOf(Color.White,Color(0xffffdf68),Color(0xffffa9c2),Color(0xffa8dfff))
-        val captionColor=captionColors[textColorIndex].toArgb()
+        val captionColor=captionColors.getOrNull(textColorIndex)?.toArgb()?:customCaptionColor
         LaunchedEffect(a.current.absolutePath){zoom=1f;cropX=.5f;cropY=.5f}
         val recent=remember { mutableStateListOf<String>().apply {
             runCatching { val array=org.json.JSONArray(prefs.getString("recent_x_links","[]") ?: "[]");for(i in 0 until minOf(array.length(),8)){val item=array.optString(i);if(validPostLink(item))add(item)} }
@@ -211,7 +214,21 @@ class Frontend {
         var includeSound by remember(soundSource?.absolutePath,soundSource?.lastModified()) { mutableStateOf(true) }
         var reverse by remember { mutableStateOf(false) }
         var previewRequest by remember { mutableStateOf("") }
-        val editSignature=listOf(a.current.absolutePath,a.current.lastModified(),start,length,speed,crop,canvas,caption,reverse,zoom,cropX,cropY,textX,textY,textSize,captionColor,textFont).joinToString("|")
+        val editSignature=listOf(a.current.absolutePath,a.current.lastModified(),start,length,speed,crop,canvas,caption,reverse,zoom,cropX,cropY,textX,textY,textSize,captionColor,textFont,textRotation).joinToString("|")
+        val editState=StudioEditState(start,length,speed,crop,canvas,caption,reverse,zoom,cropX,cropY,textX,textY,textSize,textFont,textColorIndex,customCaptionColor,textRotation,includeSound)
+        val sourceKey= listOf(a.current.absolutePath,a.current.lastModified())
+        val undoHistory=remember(sourceKey){mutableStateListOf<StudioEditState>()}
+        val redoHistory=remember(sourceKey){mutableStateListOf<StudioEditState>()}
+        var checkpoint by remember(sourceKey){mutableStateOf(editState)}
+        fun restore(s:StudioEditState){
+            start=s.start;length=s.length;speed=s.speed;crop=s.crop;canvas=s.canvas;caption=s.caption;reverse=s.reverse;zoom=s.zoom;cropX=s.cropX;cropY=s.cropY;textX=s.textX;textY=s.textY;textSize=s.textSize;textFont=s.textFont;textColorIndex=s.colorIndex;customCaptionColor=s.customColor;textRotation=s.rotation;includeSound=s.sound;checkpoint=s
+        }
+        fun record(s:StudioEditState){
+            if(s!=checkpoint){undoHistory.add(checkpoint);if(undoHistory.size>40)undoHistory.removeAt(0);redoHistory.clear();checkpoint=s}
+        }
+        LaunchedEffect(sourceKey,editState){delay(300);record(editState)}
+        fun undo(){record(editState);if(undoHistory.isNotEmpty()){redoHistory.add(checkpoint);restore(undoHistory.removeAt(undoHistory.lastIndex))}}
+        fun redo(){if(editState==checkpoint&&redoHistory.isNotEmpty()){undoHistory.add(checkpoint);restore(redoHistory.removeAt(redoHistory.lastIndex))}}
         var naming by remember { mutableStateOf(false) }
         var namedPack by remember { mutableStateOf<File?>(null) }
         var name by remember { mutableStateOf("") }
@@ -464,7 +481,7 @@ class Frontend {
                                              else {
                                                  if(crop==3) CropMedia(shown,Modifier.fillMaxSize(),playing,zoom,cropX,cropY) else Media(shown,Modifier.fillMaxSize(),playing,crop)
                                                  if(caption.isNotBlank()){
-                                                     val bitmap=remember(caption,textX,textY,textSize,captionColor,textFont){StudioCodec.captionBitmap(caption,textX.toDouble(),textY.toDouble(),textSize.toDouble(),captionColor,textFont).asImageBitmap()}
+                                                     val bitmap=remember(caption,textX,textY,textSize,captionColor,textFont,textRotation){StudioCodec.captionBitmap(caption,textX.toDouble(),textY.toDouble(),textSize.toDouble(),captionColor,textFont,textRotation.toDouble()).asImageBitmap()}
                                                      Image(bitmap,null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
                                                  }
                                                  if(!busy&&tool==1&&crop==3) Box(Modifier.matchParentSize().pointerInput(shown.absolutePath){
@@ -487,7 +504,12 @@ class Frontend {
                                 if(info.frames.isNotEmpty()&&duration>=.3f&&tool==0){
                                     FrostGroup(surface,dark,enabled){StudioTimeline(info,start,length,!busy&&original,{setStart(it)},{setLength(it)})}
                                 }
-                                StudioTools(tool,ink,dark,enabled){pulse();tool=it}
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+                                     TextButton({pulse();undo()},enabled=!busy&&(undoHistory.isNotEmpty()||editState!=checkpoint)){Text("Undo")}
+                                     TextButton({pulse();redo()},enabled=!busy&&redoHistory.isNotEmpty()&&editState==checkpoint){Text("Redo")}
+                                     TextButton({pulse();record(editState);undoHistory.add(checkpoint);redoHistory.clear();restore(StudioEditState(length=minOf(3f,if(duration>=.3f)duration else 3f)))},enabled=!busy){Text("Reset edits")}
+                                 }
+                                 StudioTools(tool,ink,dark,enabled){pulse();tool=it}
                                 FrostGroup(surface,dark,enabled){
                                     when(tool){
                                         0->{Text("Start · ${"%.1f".format(start)} s",fontSize=13.sp);UgraSlider(start,{if((start*10).toInt()!=(it*10).toInt())pulse();setStart(it)},valueRange=0f..maxStart.coerceAtLeast(.001f));Text("Length · ${"%.1f".format(length)} s",fontSize=13.sp);UgraSlider(length,{if((length*10).toInt()!=(it*10).toInt())pulse();setLength(it)},valueRange=.3f..maxLength.coerceAtLeast(.301f))}
@@ -505,12 +527,14 @@ class Frontend {
                                              Text("Text size",fontSize=13.sp);UgraSlider(textSize,{textSize=it},18f..80f)
                                              Choice("Typeface",listOf("Sans","Serif","Mono"),textFont){textFont=it}
                                              Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){captionColors.forEachIndexed{i,color->Box(Modifier.size(34.dp).clip(CircleShape).background(color).border(if(i==textColorIndex)3.dp else 1.dp,if(i==textColorIndex)ink else ink.copy(alpha=.25f),CircleShape).clickable(onClickLabel="Caption colour ${i+1}"){textColorIndex=i})}}
-                                             TextButton({textX=.5f;textY=.93f;textSize=38f;textFont=0;textColorIndex=0}){Text("Reset text style")}
+                                             Text("Rotation · ${textRotation.toInt()}°",fontSize=13.sp);UgraSlider(textRotation,{textRotation=it},-180f..180f)
+                                              TextButton({colorPicker=true}){Text("Custom colour")}
+                                              TextButton({textX=.5f;textY=.93f;textSize=38f;textFont=0;textColorIndex=0;textRotation=0f}){Text("Reset text style")}
                                          }
                                     }
                                 }
                                 if(sourceHasSound)FrostGroup(surface,dark,enabled){SettingSwitch("Keep original sound",includeSound,13){pulse();includeSound=it}} else Text("No audio track in source",fontSize=12.sp,color=ink.copy(alpha=.65f))
-                                ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();playing=true;previewRequest=editSignature;a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,0,includeSound&&sourceHasSound,zoom.toDouble(),cropX.toDouble(),cropY.toDouble(),textX.toDouble(),textY.toDouble(),textSize.toDouble(),captionColor,textFont)}
+                                ClearBatchButton("Preview edits",10,ink,surface,original&&!busy&&!transferActive,Modifier.fillMaxWidth(),actionGlass,enabled){pulse();playing=true;previewRequest=editSignature;a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,0,includeSound&&sourceHasSound,zoom.toDouble(),cropX.toDouble(),cropY.toDouble(),textX.toDouble(),textY.toDouble(),textSize.toDouble(),captionColor,textFont,textRotation.toDouble())}
                                 }
 
                             }
@@ -630,7 +654,7 @@ class Frontend {
                             scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press
                         },dockGlass,enabled){pulse();pendingBatch=true;if(multi)a.batch(true) else a.sticker()}
                     }else if(studioDock){
-                        fun editDock(action:Int){a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,action,includeSound&&sourceHasSound,zoom.toDouble(),cropX.toDouble(),cropY.toDouble(),textX.toDouble(),textY.toDouble(),textSize.toDouble(),captionColor,textFont)}
+                        fun editDock(action:Int){a.edit(start.toDouble(),length.toDouble(),listOf(1.0,.5,1.5,2.0)[speed],crop,canvas,quality,caption,reverse,action,includeSound&&sourceHasSound,zoom.toDouble(),cropX.toDouble(),cropY.toDouble(),textX.toDouble(),textY.toDouble(),textSize.toDouble(),captionColor,textFont,textRotation.toDouble())}
                         ClearBatchButton(if(includeSound&&sourceHasSound)"Create sound sticker" else "Create sticker",4,ink,surface,original&&!busy&&!transferActive,Modifier.widthIn(max=300.dp).fillMaxWidth(.82f).onGloballyPositioned{sourceCenter=it.positionInRoot()+Offset(it.size.width/2f,it.size.height/2f);sourceVisible=it.boundsInRoot().height>=it.size.height*.5f}.graphicsLayer{val t=if(transferActive)transfer.value else 0f;val press=kotlin.math.sin(Math.PI.toFloat()*((t/.23f).coerceIn(0f,1f)));scaleX=1f-.025f*press;scaleY=1f+.035f*press;translationY=2.dp.toPx()*press},dockGlass,enabled){pulse();studioTransfer=true;editDock(2)}
                     }
                 }
@@ -677,6 +701,14 @@ class Frontend {
                     ActionButton({previewIndex=null;pulse();pendingBatch=true;a.sticker()},enabled=ready,modifier=Modifier.fillMaxWidth()){Text("Make sticker")}
                     SoftButton({previewIndex=null;select(1)},enabled=ready,modifier=Modifier.fillMaxWidth()){Text("Edit in Studio")}
                 }},confirmButton={TextButton({previewIndex=null}){Text("Close")}})
+            }
+            if(colorPicker){
+                var hex by remember { mutableStateOf(String.format(java.util.Locale.ROOT,"%06X",captionColor and 0xffffff)) }
+                val valid=hex.matches(Regex("[0-9a-fA-F]{6}"))
+                AlertDialog(onDismissRequest={colorPicker=false},title={Text("Custom caption colour")},text={Column{
+                    OutlinedTextField(hex,{hex=it.removePrefix("#").take(6)},label={Text("RGB hex (e.g. FF8844)")},singleLine=true,isError=!valid)
+                    if(valid)Box(Modifier.fillMaxWidth().height(44.dp).padding(top=8.dp).background(Color(android.graphics.Color.parseColor("#"+hex)),RoundedCornerShape(10.dp)))
+                }},confirmButton={TextButton({customCaptionColor=android.graphics.Color.parseColor("#"+hex);textColorIndex=captionColors.size;colorPicker=false},enabled=valid){Text("Apply")}},dismissButton={TextButton({colorPicker=false}){Text("Cancel")}})
             }
             if(themePicker) ThemePicker(mode,dark,{themePicker=false}){chosen->pulse();mode=chosen;prefs.edit().putString("mode",chosen).apply();themePicker=false}
             if(naming)AlertDialog(onDismissRequest={naming=false},title={Text("Sticker pack")},text={OutlinedTextField(name,{name=it.take(60)},singleLine=true)},confirmButton={TextButton({a.rename(namedPack,name.trim());naming=false},enabled=name.isNotBlank()){Text("Save")}},dismissButton={TextButton({naming=false}){Text("Cancel")}})
@@ -1303,3 +1335,5 @@ private fun peelEase(value:Float):Float {
         drawContext.canvas.nativeCanvas.drawBitmapMesh(sheet,n,n,points,0,colors,0,paint)
     }
 }
+
+private data class StudioEditState(val start:Float=0f,val length:Float=3f,val speed:Int=0,val crop:Int=0,val canvas:Int=0,val caption:String="",val reverse:Boolean=false,val zoom:Float=1f,val cropX:Float=.5f,val cropY:Float=.5f,val textX:Float=.5f,val textY:Float=.93f,val textSize:Float=38f,val textFont:Int=0,val colorIndex:Int=0,val customColor:Int=android.graphics.Color.WHITE,val rotation:Float=0f,val sound:Boolean=true)
