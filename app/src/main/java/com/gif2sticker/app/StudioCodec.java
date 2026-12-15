@@ -25,7 +25,7 @@ final class StudioCodec {
   ArrayList<String> cmd=new ArrayList<>(Arrays.asList(bin.getAbsolutePath(),"-hide_banner","-nostdin","-loglevel","error","-y","-filter_complex_threads","1","-protocol_whitelist","file,pipe","-i",source.getAbsolutePath()));
   boolean hasText=!text.trim().isEmpty();if(hasText){caption(overlay,text,textX,textY,textSize,textColor,textFont);Collections.addAll(cmd,"-i",overlay.getAbsolutePath());}
   double z=clamp(zoom,1,3,1), px=clamp(panX,0,1,.5), py=clamp(panY,0,1,.5);
-  String side="max(2,2*trunc(min(iw\\,ih)/"+num(2*z)+"))";
+  String side="max(2,2*trunc(min(iw,ih)/"+num(2*z)+"))";
   String cropFilter=crop==1?",crop=2*trunc(min(iw\\,ih)/2):2*trunc(min(iw\\,ih)/2)":crop==2?",crop=2*trunc(min(iw\\,ih)*0.4):2*trunc(min(iw\\,ih)*0.4)":crop==3?",crop=w='"+side+"':h='"+side+"':x='(iw-ow)*"+num(px)+"':y='(ih-oh)*"+num(py)+"'":"";
   String bg=canvas==0?"black@0":canvas==1?"black":"white";
   String graph="[0:v]trim=start="+num(start)+":duration="+num(length)+",setpts=PTS-STARTPTS,fps=12"+cropFilter+",scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color="+bg+(reverse?",reverse":"")+",setpts=(PTS-STARTPTS)/"+num(speed)+",fps=10[base];";
