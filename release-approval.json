@@ -1,10 +1,10 @@
 {
   "mode": "publish",
-  "version_code": 39,
-  "source_branch": "gifpeel-release-v39",
-  "source_sha": "2afb4edf6c57035c6f8fd55e942b835645097f96",
-  "run_id": 49530490446,
-  "artifact_id": 16872428990,
-  "artifact_digest": "sha256:a8b222da6b387a298e5a8c2012b8e37299abfe943c46cf6e00561150dde80dc0",
-  "release_notes": "Gifpeel 1.0 — by ugra. Subtle developer branding, redesigned About page, consolidated credits and public version 1.0. All V38 features retained. Build and signing verified; device testing and Play Protect review pending."
+  "version_code": 40,
+  "source_branch": "gifpeel-release-v40",
+  "source_sha": "04eb06cdad7a45fcf94006d883949408ae98cfa1",
+  "run_id": 49533551599,
+  "artifact_id": 16877517155,
+  "artifact_digest": "sha256:a1656e6ba6bd8d18bb1ab408ca37f6e086098df7bfd84f56ad7fd2dab68cd337",
+  "release_notes": "Gifpeel 1.1 — by ugra. Sticker Peel, Liquid Transfer, Minimal and None save animations; smoother adaptive colours and navigation; Studio undo/redo/reset, caption rotation and custom colours; library multi-select, bulk move and drag reorder; static library thumbnails for lower rendering load; public version labels in updater. Compilation and signing verified; real-device testing and Play Protect review pending."
 }
