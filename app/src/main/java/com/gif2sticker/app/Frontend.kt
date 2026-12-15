@@ -114,6 +114,8 @@ class Frontend {
         activity.setContent { Screen(activity,initial.orEmpty()) }
     }
     @Composable private fun Screen(a: MainActivity, initial: String) {
+        val updater=remember(a){PrivateUpdater(a)}
+        LaunchedEffect(updater){updater.startup()}
         val rev = revision
         val busy = a.busy
         val status = a.message
@@ -460,7 +462,7 @@ class Frontend {
                             else -> {
                                 if(settingsPage!=0) TextButton({pulse();settingsPage=0}){Text("‹  Settings")}
                                 if(settingsPage==0){
-                                    FrostGroup(surface,dark,enabled){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GifPeel",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version 28 · Studio fixes",fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
+                                    FrostGroup(surface,dark,enabled){Row(Modifier.fillMaxWidth().clickable{pulse();settingsPage=2},verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(RoundedCornerShape(13.dp)).background(accent.copy(alpha=.18f)),contentAlignment=Alignment.Center){NavGlyph(2,accent)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text("GifPeel",fontWeight=FontWeight.SemiBold,fontSize=15.sp);Text("Version "+a.packageManager.getPackageInfo(a.packageName,0).versionName,fontSize=12.sp,color=ink.copy(alpha=.65f))};Text("›",fontSize=22.sp)}}
                                     SectionLabel("APPEARANCE")
                                     FrostGroup(surface,dark,enabled){
                                         SettingLink("Theme",14,mode){pulse();themePicker=true}
@@ -489,7 +491,7 @@ class Frontend {
                                         TextButton({pulse(force=true)},enabled=haptic){Text("Test haptics")}
                                     }
                                     SectionLabel("GENERAL")
-                                    FrostGroup(surface,dark,enabled){SettingLink("About and credits",20){pulse();settingsPage=2}}
+                                    FrostGroup(surface,dark,enabled){SettingLink("Software updates",20){pulse();updater.open()};HorizontalDivider(color=ink.copy(alpha=.08f));SettingLink("About and credits",20){pulse();settingsPage=2}}
                                 } else if(settingsPage==1){
                                     FrostGroup(surface,dark,enabled){
                                         Text("Refraction · ${refraction.toInt()}");UgraSlider(refraction,{if(refraction.toInt()!=it.toInt())pulse();refraction=it;prefs.edit().putFloat("refraction",it).apply()},valueRange=0f..40f)
@@ -499,7 +501,7 @@ class Frontend {
                                 } else if(settingsPage==3){
                                     FrostGroup(surface,dark,enabled){Choice("Theme",listOf("System","Light","Dark","AMOLED"),listOf("System","Light","Dark","AMOLED").indexOf(mode).coerceAtLeast(0)){pulse();mode=listOf("System","Light","Dark","AMOLED")[it];prefs.edit().putString("mode",mode).apply()}}
                                 } else {
-                                    FrostGroup(surface,dark,enabled){Text("GifPeel · V25",fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
+                                    FrostGroup(surface,dark,enabled){Text("GifPeel · "+a.packageManager.getPackageInfo(a.packageName,0).versionName,fontWeight=FontWeight.SemiBold);Text("Local conversion · FxTwitter link lookup",fontSize=14.sp)}
                                     SectionLabel("OPEN-SOURCE ACKNOWLEDGEMENTS")
                                     FrostGroup(surface,dark,enabled){Text("Backdrop by Kyant0 · Apache 2.0\nJetpack Compose · Apache 2.0\nFFmpeg contributors · LGPL build\nlibwebp contributors · BSD-style\nVisual inspiration: BitChord",fontSize=14.sp)}
                                 }
