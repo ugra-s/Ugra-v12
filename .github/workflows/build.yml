@@ -96,12 +96,12 @@ jobs:
           printf '%s\n' "$CERT" | grep -Ei 'certificate SHA-256 digest: 04d9a0b92cacd7acc1b7ca103eba2b637ccdafd58d25f24d284ecacb77178e59([[:space:]]|$)'
       - uses: actions/upload-artifact@v4
         with:
-          name: Gifpeel-V34-Browser-Updates-APK
+          name: Gifpeel-V36-Native-Updates-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_public && github.ref == 'refs/heads/gifpeel-browser-updates'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_public && github.ref == 'refs/heads/gifpeel-native-updates'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -109,7 +109,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Gifpeel-V34-Browser-Updates-APK
+          name: Gifpeel-V36-Native-Updates-APK
           path: release
       - name: Publish explicitly approved public build
         shell: bash
