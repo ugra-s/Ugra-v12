@@ -11,8 +11,8 @@ android {
         minSdk = 33
         ndk { abiFilters += "arm64-v8a" }
         targetSdk = 34
-        versionCode = 36
-        versionName = "28.6-native-updates"
+        versionCode = 37
+        versionName = "28.7-release-preview"
     }
     signingConfigs {
         getByName("debug") {
@@ -23,6 +23,16 @@ android {
                 keyAlias = "androiddebugkey"
                 keyPassword = "android"
             }
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            isDebuggable = false
+            // Retain the installed certificate for in-place upgrades during testing.
+            signingConfig = signingConfigs.getByName("debug")
+            // Keep optimization unchanged to isolate the release-build change.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/libgifffmpeg.so" } }
