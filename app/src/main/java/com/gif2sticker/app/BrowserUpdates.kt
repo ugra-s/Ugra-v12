@@ -100,6 +100,7 @@ private suspend fun findRelease(current:Long):AvailableRelease?=withContext(Disp
                 val asset=assets.getJSONObject(j)
                 val size=asset.optLong("size")
                 if(asset.optString("name")!="Gifpeel.apk"||asset.optString("state")!="uploaded"||size !in 1L..209715200L)continue
+                if(!asset.optString("digest").matches(Regex("sha256:[a-fA-F0-9]{64}")))continue
                 best=AvailableRelease(code,release.optString("body").take(3000),size,"https://github.com/$REPO/releases/tag/$tag",asset.optString("digest",""),release.optString("name").removePrefix("Gifpeel ").takeIf{it.contains('.')}.orEmpty())
             }
         }
@@ -117,13 +118,16 @@ private fun verifyUpdate(a:MainActivity,file:File,release:AvailableRelease){
     val pm=a.packageManager
     val archive=pm.getPackageArchiveInfo(file.absolutePath,PackageManager.GET_SIGNING_CERTIFICATES)
         ?: error("Invalid APK")
+    val appInfo=archive.applicationInfo ?: error("Invalid application metadata")
+    check(appInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0){"Debuggable update rejected"}
     val installed=pm.getPackageInfo(a.packageName,PackageManager.GET_SIGNING_CERTIFICATES)
     check(archive.packageName==a.packageName && archive.longVersionCode==release.code &&
         archive.longVersionCode>installed.longVersionCode){"Incorrect package or version"}
     val current=installed.signingInfo?.apkContentsSigners?.map{hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray()))}
     val candidate=archive.signingInfo?.apkContentsSigners?.map{hex(MessageDigest.getInstance("SHA-256").digest(it.toByteArray()))}
     check(current==listOf(CERT)&&candidate==current){"Signing certificate mismatch"}
-    if(release.digest.startsWith("sha256:")){
+    check(release.digest.matches(Regex("sha256:[a-fA-F0-9]{64}"))){"Missing or invalid APK checksum"}
+    run {
         val hash=MessageDigest.getInstance("SHA-256")
         file.inputStream().use{input->val b=ByteArray(65536);while(true){val n=input.read(b);if(n<0)break;hash.update(b,0,n)}}
         check(hex(hash.digest()).equals(release.digest.removePrefix("sha256:"),true)){"Checksum mismatch"}
