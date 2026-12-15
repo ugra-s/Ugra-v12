@@ -1,10 +1,10 @@
 {
   "mode": "publish",
-  "version_code": 38,
-  "source_branch": "gifpeel-release-v38",
-  "source_sha": "4e68aa5d221ebbb6c3af14a1743e7153b0e24579",
-  "run_id": 49525529174,
-  "artifact_id": 16872245484,
-  "artifact_digest": "sha256:5ad698399941573af04372da16419be5a316d664d2eb1267d17cbc42b7b9b299",
-  "release_notes": "V38 Studio Preview — adaptive colours, improved glass optics and presets, custom crop, draggable styled captions, pack organization, recent import links and static update feed support. Compilation and signing checks passed; device testing and Play Protect review are pending."
+  "version_code": 39,
+  "source_branch": "gifpeel-release-v39",
+  "source_sha": "2afb4edf6c57035c6f8fd55e942b835645097f96",
+  "run_id": 49530490446,
+  "artifact_id": 16872428990,
+  "artifact_digest": "sha256:a8b222da6b387a298e5a8c2012b8e37299abfe943c46cf6e00561150dde80dc0",
+  "release_notes": "Gifpeel 1.0 — by ugra. Subtle developer branding, redesigned About page, consolidated credits and public version 1.0. All V38 features retained. Build and signing verified; device testing and Play Protect review pending."
 }
