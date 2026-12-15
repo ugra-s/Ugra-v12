@@ -59,6 +59,7 @@ import android.view.HapticFeedbackConstants
 import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.platform.LocalView
@@ -133,6 +134,10 @@ class Frontend {
         var libraryCenter by remember { mutableStateOf(Offset.Unspecified) }
         var transferStart by remember { mutableStateOf(Offset.Zero) }
         var transferEnd by remember { mutableStateOf(Offset.Zero) }
+        var peelBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+        var peelPreview by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        var peelSource by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        var peelOverlayOrigin by remember { mutableStateOf<Offset?>(null) }
         var lastFiles by remember { mutableStateOf<List<File>>(emptyList()) }
         var lastCurrent by remember { mutableStateOf<File?>(null) }
         var lastOriginal by remember { mutableStateOf(false) }
@@ -294,8 +299,29 @@ class Frontend {
                             transferStart=start;transferEnd=end
                             transfer.snapTo(0f)
                             transferActive=true
-                            try { transfer.animateTo(1f,tween(durationMillis=(rippleSeconds*1000).toInt(),easing=LinearEasing));tab=2;previousMainTab=2 }
-                            finally { transferActive=false }
+                            try {
+                                // Existing renderer keeps the exact successful single-save WebP in cache.
+                                // No decode or animation for batches, failed saves or disabled system animations.
+                                val textureFile=when(status){
+                                    "Edited sticker saved"->File(a.cacheDir,"studio.webp")
+                                    "Sticker saved to pack"->File(a.cacheDir,"sticker.webp")
+                                    else->null
+                                }
+                                val motionAllowed=runCatching{
+                                    android.provider.Settings.Global.getFloat(a.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0f
+                                }.getOrDefault(true)
+                                if(textureFile!=null && motionAllowed && !(a.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode){
+                                    peelSource=if(fromStudio)peelPreview else null
+                                    peelBitmap=withContext(Dispatchers.IO){
+                                        runCatching{decodePeelSheet(textureFile)}.getOrNull()
+                                    }
+                                }
+                                transfer.animateTo(1f,tween(durationMillis=(rippleSeconds*1000).toInt(),easing=LinearEasing))
+                                tab=2;previousMainTab=2
+                            } finally {
+                                peelBitmap=null;peelSource=null;peelOverlayOrigin=null
+                                transferActive=false
+                            }
                         } else {tab=2;previousMainTab=2}
                         pulse(if(status.contains("failed",true))3 else 2)
                     } else pulse(if(created==0||status.contains("failed",true))3 else 2)
@@ -400,7 +426,9 @@ class Frontend {
                                     Box(Modifier.fillMaxWidth().height(240.dp).clip(previewShape).background(ink.copy(alpha=.06f)),contentAlignment=Alignment.Center){
                                         FrostBitmap(shown,Modifier.matchParentSize().composeBlur(22.dp))
                                         Box(Modifier.matchParentSize().background(surface.copy(alpha=.24f)))
-                                        Box(Modifier.size(240.dp).clip(RoundedCornerShape(12.dp)).background(if(rendered!=null||canvas==0)Color.Transparent else if(canvas==1)Color.Black else Color.White),contentAlignment=Alignment.Center){
+                                        Box(Modifier.size(240.dp).onGloballyPositioned{coordinates->
+                                            peelPreview=coordinates.boundsInRoot()
+                                        }.clip(RoundedCornerShape(12.dp)).background(if(rendered!=null||canvas==0)Color.Transparent else if(canvas==1)Color.Black else Color.White),contentAlignment=Alignment.Center){
                                             if(rendered!=null) Media(rendered,Modifier.fillMaxSize(),playing)
                                             else {Media(shown,Modifier.fillMaxSize(),playing,crop);if(caption.isNotBlank())Text(caption,Modifier.align(Alignment.BottomCenter).padding(horizontal=7.dp,vertical=12.dp),color=Color.White,fontWeight=FontWeight.Bold,fontSize=18.sp,textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis,style=LocalTextStyle.current.copy(shadow=androidx.compose.ui.graphics.Shadow(Color.Black,Offset(1f,2f),4f)))}
                                         }
@@ -541,7 +569,16 @@ class Frontend {
                         }
                     }}
                 }
-                if(transferActive) Box(Modifier.matchParentSize().pointerInput(Unit){awaitPointerEventScope{while(true){awaitPointerEvent().changes.forEach{it.consume()}}}})
+                if(transferActive){
+                    val sheet=peelBitmap
+                    if(sheet!=null){
+                        StickerPeel(sheet,peelSource,sourceCenter,libraryCenter,peelOverlayOrigin,
+                            transfer.value,Modifier.matchParentSize().onGloballyPositioned{
+                                peelOverlayOrigin=it.positionInRoot()
+                            })
+                    }
+                    Box(Modifier.matchParentSize().pointerInput(Unit){awaitPointerEventScope{while(true){awaitPointerEvent().changes.forEach{it.consume()}}}})
+                }
             }
             if(previewIndex!=null && tab==0 && !transferActive){
                 val index=previewIndex!!
@@ -1046,5 +1083,89 @@ private fun readStudioFrames(file:File,preview:File?):StudioFrames {
                 }
             }
         }
+    }
+}
+
+
+// Presentation only. The sticker file, pack and audio are never modified by this code.
+private fun decodePeelSheet(file:File):android.graphics.Bitmap {
+    val sticker=ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)){decoder,_,_->
+        decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setTargetSize(384,384)
+    }
+    val sheet=android.graphics.Bitmap.createBitmap(400,400,android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas=android.graphics.Canvas(sheet)
+    val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+    paint.color=android.graphics.Color.rgb(250,249,246)
+    canvas.drawRoundRect(0f,0f,400f,400f,28f,28f,paint)
+    val clip=android.graphics.Path().apply{addRoundRect(8f,8f,392f,392f,21f,21f,android.graphics.Path.Direction.CW)}
+    canvas.save()
+    canvas.clipPath(clip)
+    canvas.drawBitmap(sticker,null,android.graphics.RectF(8f,8f,392f,392f),paint)
+    canvas.restore()
+    sticker.recycle()
+    return sheet
+}
+
+private fun peelEase(value:Float):Float {
+    val x=value.coerceIn(0f,1f)
+    return x*x*(3f-2f*x)
+}
+
+// A diagonally rolling sheet, mapped by a cylindrical fold. The mesh follows a
+// continuous curve and is lit per vertex rather than rotating a flat rectangle.
+@Composable private fun StickerPeel(
+    sheet:android.graphics.Bitmap, preview:androidx.compose.ui.geometry.Rect?,
+    button:Offset, destination:Offset, overlayOrigin:Offset?, progress:Float, modifier:Modifier
+){
+    val n=24
+    val points=remember{FloatArray((n+1)*(n+1)*2)}
+    val colors=remember{IntArray((n+1)*(n+1))}
+    val paint=remember{android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)}
+    Canvas(modifier){
+        val origin=overlayOrigin ?: return@Canvas
+        val target=destination-origin
+        if(!target.x.isFinite()||!target.y.isFinite())return@Canvas
+        val b=button-origin
+        if(!b.x.isFinite()||!b.y.isFinite())return@Canvas
+        val visible=preview!=null && preview.width>=190.dp.toPx() && preview.height>=190.dp.toPx() &&
+            preview.top>=origin.y && preview.bottom<=origin.y+size.height && preview.left>=origin.x && preview.right<=origin.x+size.width
+        val from=if(visible && preview!=null)preview.center-origin else b-Offset(0f,62.dp.toPx())
+        val baseSize=if(visible && preview!=null)minOf(preview.width,preview.height) else 112.dp.toPx()
+        val t=progress.coerceIn(0f,1f)
+        val launch=peelEase((t-.23f)/.66f)
+        val reveal=peelEase(t/.12f)
+        val fade=1f-peelEase((t-.80f)/.17f)
+        if(fade<=0f||reveal<=0f)return@Canvas
+        val curl=peelEase(t/.30f)*(1f-peelEase((t-.37f)/.47f))
+        val cx=from.x+(target.x-from.x)*launch
+        val cy=from.y+(target.y-from.y)*launch-kotlin.math.sin(launch*Math.PI.toFloat())*42.dp.toPx()
+        val side=baseSize*(.93f+.07f*reveal)*(1f-.86f*launch)
+        val rotation=-.22f*launch
+        val cs=kotlin.math.cos(rotation)
+        val sn=kotlin.math.sin(rotation)
+        val fold=2.02f-1.32f*curl
+        val root2=kotlin.math.sqrt(2f)
+        val radius=.21f
+        val alpha=(255f*reveal*fade).toInt().coerceIn(0,255)
+        for(j in 0..n)for(i in 0..n){
+            val u=i.toFloat()/n
+            val v=j.toFloat()/n
+            val d=((u+v-fold)/root2).coerceAtLeast(0f)
+            // Keep the projected surface monotonic to prevent self-overlapping triangles.
+            val angle=(d/radius).coerceAtMost(1.48f)
+            val rest=(d-radius*angle).coerceAtLeast(0f)
+            val along=radius*kotlin.math.sin(angle)+rest*kotlin.math.cos(angle)
+            val lift=radius*(1f-kotlin.math.cos(angle))+rest*kotlin.math.sin(angle)
+            val delta=(along-d)/root2
+            val px=u+delta-.5f
+            val py=v+delta-.5f-lift*.16f
+            val k=j*(n+1)+i
+            points[k*2]=cx+side*(px*cs-py*sn)
+            points[k*2+1]=cy+side*(px*sn+py*cs)
+            val shine=(255f*(1f-.34f*kotlin.math.sin(angle))).toInt().coerceIn(0,255)
+            colors[k]=android.graphics.Color.argb(alpha,shine,shine,shine)
+        }
+        drawContext.canvas.nativeCanvas.drawBitmapMesh(sheet,n,n,points,0,colors,0,paint)
     }
 }
