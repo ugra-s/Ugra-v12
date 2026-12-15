@@ -1,0 +1,10 @@
+{
+  "mode": "verify",
+  "version_code": 37,
+  "source_branch": "gifpeel-release-v37",
+  "source_sha": "4d7d3b81b787dc6657f14b3689686df07bcc49dd",
+  "run_id": 49516842868,
+  "artifact_id": 16867467219,
+  "artifact_digest": "sha256:4c609530a31a3c4d55975071cc1165dc86ad95f123ebfb456b13f50ea9a0041e",
+  "release_notes": "V37 non-debuggable release preview; native updater retained."
+}
