@@ -7,7 +7,7 @@ import java.util.concurrent.TimeUnit;
 final class StudioCodec {
  static String num(double x){return String.format(Locale.US,"%.4f",x);}
  static double clamp(double value,double lo,double hi,double fallback){return Double.isFinite(value)?Math.max(lo,Math.min(hi,value)):fallback;}
- static Bitmap captionBitmap(String text,double x,double y,double size,int color,int font){
+ static Bitmap captionBitmap(String text,double x,double y,double size,int color,int font,double rotation){
   Bitmap b=Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888);
   Canvas c=new Canvas(b);Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
   p.setTypeface(Typeface.create(font==1?"serif":font==2?"monospace":"sans-serif",Typeface.BOLD));
@@ -16,14 +16,15 @@ final class StudioCodec {
   while(p.measureText(safe)>480&&p.getTextSize()>12)p.setTextSize(p.getTextSize()-1);
   p.setTextAlign(Paint.Align.CENTER);
   float half=p.measureText(safe)/2f, cx=(float)clamp(x*512,half+8,504-half,256), cy=(float)clamp(y*512,-p.ascent()+8,504-p.descent(),478);
+  c.save();c.rotate((float)clamp(rotation,-180,180,0),cx,cy-p.getTextSize()*.32f);
   p.setColor(Color.BLACK);p.setStyle(Paint.Style.STROKE);p.setStrokeJoin(Paint.Join.ROUND);p.setStrokeWidth(5);c.drawText(safe,cx,cy,p);
-  p.setStyle(Paint.Style.FILL);p.setColor(color);c.drawText(safe,cx,cy,p);return b;
+  p.setStyle(Paint.Style.FILL);p.setColor(color);c.drawText(safe,cx,cy,p);c.restore();return b;
  }
- static void caption(File f,String text,double x,double y,double size,int color,int font)throws IOException{Bitmap b=captionBitmap(text,x,y,size,color,font);try{try(OutputStream out=new FileOutputStream(f)){if(!b.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException("Caption creation failed");}}finally{b.recycle();}}
- static void render(Context c,File source,File dest,double start,double length,double speed,int crop,int canvas,String text,boolean reverse,double zoom,double panX,double panY,double textX,double textY,double textSize,int textColor,int textFont)throws Exception{
+ static void caption(File f,String text,double x,double y,double size,int color,int font,double rotation)throws IOException{Bitmap b=captionBitmap(text,x,y,size,color,font,rotation);try{try(OutputStream out=new FileOutputStream(f)){if(!b.compress(Bitmap.CompressFormat.PNG,100,out))throw new IOException("Caption creation failed");}}finally{b.recycle();}}
+ static void render(Context c,File source,File dest,double start,double length,double speed,int crop,int canvas,String text,boolean reverse,double zoom,double panX,double panY,double textX,double textY,double textSize,int textColor,int textFont,double textRotation)throws Exception{
   File bin=new File(c.getApplicationInfo().nativeLibraryDir,"libgifffmpeg.so"), overlay=new File(c.getCacheDir(),"studio-caption.png"), log=new File(c.getCacheDir(),"studio.log");
   ArrayList<String> cmd=new ArrayList<>(Arrays.asList(bin.getAbsolutePath(),"-hide_banner","-nostdin","-loglevel","error","-y","-filter_complex_threads","1","-protocol_whitelist","file,pipe","-i",source.getAbsolutePath()));
-  boolean hasText=!text.trim().isEmpty();if(hasText){caption(overlay,text,textX,textY,textSize,textColor,textFont);Collections.addAll(cmd,"-i",overlay.getAbsolutePath());}
+  boolean hasText=!text.trim().isEmpty();if(hasText){caption(overlay,text,textX,textY,textSize,textColor,textFont,textRotation);Collections.addAll(cmd,"-i",overlay.getAbsolutePath());}
   double z=clamp(zoom,1,3,1), px=clamp(panX,0,1,.5), py=clamp(panY,0,1,.5);
   String side="max(2,2*trunc(min(iw,ih)/"+num(2*z)+"))";
   String cropFilter=crop==1?",crop=2*trunc(min(iw\\,ih)/2):2*trunc(min(iw\\,ih)/2)":crop==2?",crop=2*trunc(min(iw\\,ih)*0.4):2*trunc(min(iw\\,ih)*0.4)":crop==3?",crop=w='"+side+"':h='"+side+"':x='(iw-ow)*"+num(px)+"':y='(ih-oh)*"+num(py)+"'":"";
